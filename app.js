@@ -1,9 +1,9 @@
-// おしゃべりの記録 — 画面と、全体の流れ
+// ポチたま会話 — 画面と、全体の流れ
 // 声・文字・写真は、この端末のブラウザの中だけに残る。外へ送る処理はない（送るのは、利用者が「送る」を押したときだけ）。
-import { COLORS, LANGS, AVOID } from "./data.js?v=4";
-import { BLOCK, Loudness, Segmenter, callName, commonWords, glue, isReply, isSmallFix, japanese, makeTitle, pickEmoji, plainPosts, postMark, rapWords, readXArchive, readXText, rms, showFix, spoken, to16k } from "./lib.js?v=4";
+import { COLORS, LANGS, AVOID } from "./data.js?v=5";
+import { BLOCK, DEFAULT_TITLE, Loudness, Segmenter, callName, commonWords, glue, isCalled, isReply, isSmallFix, japanese, makeTitle, pickEmoji, plainPosts, postMark, rapWords, readXArchive, readXText, rms, showFix, spoken, to16k } from "./lib.js?v=5";
 
-const VERSION = 4;
+const VERSION = 5;
 const HINT = "Grok、喫茶店、コーヒー、ケーキ、散歩、映画。";      // よく話す言葉。書いておくと正しく変換されやすい
 const ENROLL_SEC = 6, ENROLL_LIMIT = 40, JOIN_PAUSE = 2, JOIN_EVERY = 45, TOPICS_IN_A_ROW = 3, RAP_VERSION = 2;
 const MINE = 0, BLUE = 1, WHITE = 6;
@@ -83,10 +83,10 @@ let faces = await kvGet("faces", {});                // 顔アイコン（X の�
 let talks = ((await store("talks", "readonly", (s) => s.getAll()).catch(() => [])) ?? []).filter((t) => t.messages?.length);
 const saveConfig = () => kvPut("config", { ...config });
 // はじめから入っている犬と猫。声のファイルはアプリに付いている
-const HOUSE = { dog: ["ワンちゃん", 2, [["dog1", "ワン！", 1], ["dog2", "ワン！", 1], ["dog3", "ワン！", 1], ["dog4", "ワンワン！", 0]]], cat: ["ニャンちゃん", 4, [["cat1", "ニャー！", 1], ["cat2", "ニャー！", 1], ["cat3", "ニャー！", 1]]] };
+const HOUSE = { dog: ["ポチ", 2, [["dog1", "ワン！", 1], ["dog2", "ワン！", 1], ["dog3", "ワン！", 1], ["dog4", "ワンワン！", 0]]], cat: ["たま", 4, [["cat1", "ニャー！", 1], ["cat2", "ニャー！", 1], ["cat3", "ニャー！", 1]]] };
 if (!config.house) {
   for (const [pet, [name, color]] of Object.entries(HOUSE)) if (!voices[name]) voices[name] = { pet, house: true, join: false, color };
-  config.house = 1; saveConfig(); kvPut("voices", voices);
+  config.house = 2; saveConfig(); kvPut("voices", voices);
 }
 const houseCries = { dog: [], cat: [] };
 async function loadHouse() {
@@ -107,7 +107,7 @@ const newTalk = () => ({ id: "", title: "", by: "auto", lang: config.lang, messa
 const saidOf = (t) => t.messages.filter((m) => !m.kind);      // その場の人が話した発言（X の人の話題や、鳴き声は入れない）
 const liveOf = (t) => t.messages.filter((m) => !m.kind || m.kind === "cry");      // その場で聞こえた声（本物の鳴き声も入れる）
 const isPet = (m) => m.kind === "cry" || m.kind === "animal";      // cry: その場で鳴いた声、animal: アプリが鳴らした登録の声
-const heading = (t) => t.title || "新しい会話";
+const heading = (t) => t.title || DEFAULT_TITLE;
 const two = (n) => String(n).padStart(2, "0");
 const day = (ms) => { const t = new Date(ms); return `${t.getFullYear()}年${t.getMonth() + 1}月${t.getDate()}日（${"日月火水木金土"[t.getDay()]}）`; };
 const clock = (ms, sec = true) => { const t = new Date(ms); return `${two(t.getHours())}:${two(t.getMinutes())}${sec ? ":" + two(t.getSeconds()) : ""}`; };
@@ -142,8 +142,8 @@ class Helper {
   ask(job, data = {}, move = []) { this.start(); return new Promise((ok, ng) => { this.wait.set(++this.n, [ok, ng]); const q = [{ id: this.n, job, ...data }, move]; if (this.queue) this.queue.push(q); else this.w.postMessage(...q); }); }
   stop() { this.w?.terminate(); this.w = null; for (const p of this.wait.values()) p[1](new Error("止めました")); this.wait.clear(); }
 }
-const engine = new Helper("./engine.js?v=4", (p) => { S.progress = p.progress; if (p.net) S.fetching = true; refresh(); prepareBar(); });
-const voicer = new Helper("./voice.js?v=4", (p) => { if (p.progress < 1) say(`声の部品を受け取っています… ${Math.round(p.progress * 100)}%（はじめの1回だけ）`, [], 60); });
+const engine = new Helper("./engine.js?v=5", (p) => { S.progress = p.progress; if (p.net) S.fetching = true; refresh(); prepareBar(); });
+const voicer = new Helper("./voice.js?v=5", (p) => { if (p.progress < 1) say(`声の部品を受け取っています… ${Math.round(p.progress * 100)}%（はじめの1回だけ）`, [], 60); });
 
 /** いまの状態 */
 const S = { mode: "check", progress: 0, fetching: false, recording: null, mic: null, pending: 0, waitingTr: 0, levels: [0, 0, 0, 0, 0], silentSince: null, hearing: false,
@@ -223,7 +223,7 @@ function drawPets() {
   dock.pets.hidden = page.kind !== "talk";
   if (dock.pets.hidden) return;
   const list = Object.entries(voices).filter(([, v]) => v.pet).sort(([, a], [, b]) => (b.house ? 1 : 0) - (a.house ? 1 : 0));
-  dock.pets.replaceChildren(...list.map(([name, v]) => { const text = v.house && HOUSE[v.pet][0] === name ? PETS[v.pet][0] : name; return el("button.petb", { "aria-pressed": !!v.join, onclick: () => togglePet(name) }, `${PETS[v.pet][1]} ${text}${v.join ? "が参加中" : ""}`); }));
+  dock.pets.replaceChildren(...list.map(([name, v]) => el("button.petb", { "aria-pressed": !!v.join, onclick: () => togglePet(name) }, `${PETS[v.pet][1]} ${name}${v.join ? "が参加中" : ""}`)));
 }
 function togglePet(name) {
   const v = voices[name];
@@ -293,7 +293,7 @@ function face(name, key, n, pet = key === name ? voices[name]?.pet : "") {
 }
 
 function drawHome() {
-  $("head").replaceChildren(el("img", { src: "icon-192.png", alt: "" }), el("div.names", {}, el("h1", {}, "おしゃべりの記録")));
+  $("head").replaceChildren(el("img", { src: "icon-192.png", alt: "" }), el("div.names", {}, el("h1", {}, "ポチたま会話")));
   const box = [];
   if (S.mode === "need" || S.mode === "loading" || S.mode === "failed") box.push(prepareBox());
   if (S.recording && !talks.includes(S.recording)) box.push(talkCard(S.recording));
@@ -405,7 +405,7 @@ async function openMic(onblock, onend) {
   const mic = { rate: 0, last: now(), close() { if (closed) return; closed = true; if (node) node.port.onmessage = null; from?.disconnect(); stream.getTracks().forEach((t) => { t.onended = null; t.stop(); }); session("playback"); } };
   const connect = async () => {
     const c = await openAudio();
-    if (!withMic.has(c)) { await c.audioWorklet.addModule("./mic.js?v=4"); withMic.add(c); }
+    if (!withMic.has(c)) { await c.audioWorklet.addModule("./mic.js?v=5"); withMic.add(c); }
     mic.rate = c.sampleRate;
     from = c.createMediaStreamSource(stream); node = new AudioWorkletNode(c, "mic", { numberOfOutputs: 0 });
     node.port.onmessage = ({ data }) => { mic.last = now(); came = true; onblock(data, mic.rate); };
@@ -882,7 +882,7 @@ async function screenshot(all) {
   if (cut) list = list.slice(-150);                  // 長すぎる画像は、開けない端末がある
   const blob = await picture(t, list);
   if (!blob) { say("画像を作れませんでした。"); return; }
-  const s = new Date(), file = new File([blob], `おしゃべり_${s.getFullYear()}${two(s.getMonth() + 1)}${two(s.getDate())}_${two(s.getHours())}${two(s.getMinutes())}${two(s.getSeconds())}.png`, { type: "image/png" });
+  const s = new Date(), file = new File([blob], `ポチたま会話_${s.getFullYear()}${two(s.getMonth() + 1)}${two(s.getDate())}_${two(s.getHours())}${two(s.getMinutes())}${two(s.getSeconds())}.png`, { type: "image/png" });
   const url = URL.createObjectURL(blob), note = el("p.small", {}, cut ? "新しいほうの150件を画像にしました。送り先を選んでください。" : "送り先を選んでください。"), text = `${heading(t)}（${day(t.messages[0].time)}）`;
   const save = () => el("a", { href: url, download: file.name }).click();
   const copy = async () => { try { await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]); return true; } catch { return false; } };
@@ -997,7 +997,7 @@ async function enroll(d) {
 
 /** 録れたあとに、名前とアイコンを決める */
 function nameVoice(d) {
-  const [kind, mark] = PETS[d.pet] ?? [], name = el("input", { type: "text", value: d.name ?? "", placeholder: d.pet ? { dog: "例: ポチ", cat: "例: タマ", bird: "例: ピーちゃん" }[d.pet] ?? "名前" : d.on ? "例: わたし" : "例: Grok", maxLength: 20, "aria-label": "名前" });
+  const [kind, mark] = PETS[d.pet] ?? [], name = el("input", { type: "text", value: d.name ?? "", placeholder: d.pet ? { dog: "例: チロ", cat: "例: ミケ", bird: "例: ピーちゃん" }[d.pet] ?? "名前" : d.on ? "例: わたし" : "例: Grok", maxLength: 20, "aria-label": "名前" });
   const sw = toggle(d.pet ? "会話に入る" : "自分（右側に緑で表示）", d.on, (on) => { d.on = on; }), warn = el("p.small", { style: "color:#c02347" });
   const pic = el("button.person", { onclick: () => { d.name = name.value; pickImage((im) => { d.image = im ?? d.image; nameVoice(d); }); } });
   pic.append(d.image ? el("span.face", { style: `background-image:url(${d.image})` }) : el("span.face.add", { style: "background:var(--field)" }, d.pet ? el("span", { style: "font-size:.5em; margin:0" }, mark) : plusMark()), el("span.small", {}, "アイコン"));
@@ -1133,7 +1133,7 @@ function maybeCry() {
   if (fresh.some((m) => isReply(m.text))) { S.petHeard = []; chorus(pets); return; }      // 返事には、みんなで答える
   if (calm < 0.7) return;
   S.petHeard = [];
-  const called = pets.find(([n]) => fresh.some((m) => m.text.includes(callName(n))));
+  const called = pets.find(([n]) => fresh.some((m) => isCalled(n, m.text)));
   if (called && t - S.lastCry > 4) { petCry(called); return; }
   const near = t - S.lastCry > 25 && pets.find(([, v]) => fresh.some((m) => PETS[v.pet][3].test(japanese(m))));
   if (near) { petCry(near); return; }
@@ -1280,7 +1280,7 @@ const b64 = (pcm) => { const u = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.
 const unb64 = (s) => new Int16Array(Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer);
 function exportAll() {
   const s = new Date(), url = URL.createObjectURL(new Blob([JSON.stringify({ app: "oshaberi", v: 1, talks, voices: Object.fromEntries(Object.entries(voices).map(([k, v]) => [k, v.pet && !v.house ? { ...v, cries: v.cries.map((c) => ({ ...c, pcm: b64(c.pcm) })) } : v])), x: xPeople, faces })], { type: "application/json" }));
-  el("a", { href: url, download: `おしゃべりの記録_${s.getFullYear()}${two(s.getMonth() + 1)}${two(s.getDate())}.json` }).click();
+  el("a", { href: url, download: `ポチたま会話_${s.getFullYear()}${two(s.getMonth() + 1)}${two(s.getDate())}.json` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 function importAll() {
@@ -1309,6 +1309,16 @@ function importAll() {
 
 // ───────────── はじまり ─────────────
 history.replaceState({ kind: "home" }, "");
+if (config.house === 1) {                            // 前の版で入れた犬と猫の名前と、題名をそろえる
+  for (const [old, to] of [["ワンちゃん", "ポチ"], ["ニャンちゃん", "たま"]]) {
+    if (!voices[old]?.house || voices[to]) continue;
+    voices = Object.fromEntries(Object.entries(voices).map(([k, v]) => [k === old ? to : k, v]));
+    if (faces[old]) { faces[to] = faces[old]; delete faces[old]; saveFaces(); }
+    for (const t of talks) { let hit = false; for (const m of t.messages) if (m.house && m.name === old) { m.name = to; hit = true; } if (hit) saveTalk(t); }
+  }
+  config.house = 2; saveConfig(); saveVoices();
+}
+for (const t of talks) if (t.by === "auto" && t.title === "おしゃべり") { t.title = DEFAULT_TITLE; saveTalk(t); }
 buildDock(); draw();
 setInterval(() => {
   if (S.recording && now() - S.mic.last > 4) { stopRecording(); tell("マイクの音が途切れました", "録音を止めました。画面を消したり、ほかのアプリに切り替えたりすると、録音は止まります。ここまでの会話は保存してあります。"); }

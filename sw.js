@@ -1,4 +1,4 @@
-// おしゃべりの記録 — オフラインでも開けるようにし、ページの外と通信できないようにする
+// ポチたま会話 — オフラインでも開けるようにし、ページの外と通信できないようにする
 const NAME = "oshaberi-app-2";
 const SAFE = {
   "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp", "Cross-Origin-Resource-Policy": "same-origin",

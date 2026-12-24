@@ -1,8 +1,8 @@
-// おしゃべりの記録 — 声を文字にする部分（画面とは別に動く）
+// ポチたま会話 — 声を文字にする部分（画面とは別に動く）
 // 音はこの端末の中だけで処理し、どこにも送らない。
 //   文字起こし: Whisper（OpenAI、MIT）  話者の判別: WeSpeaker ResNet34-LM（CC BY 4.0）
 import * as ort from "./ort/ort.wasm.min.mjs";
-import { FFT, getFile, isKept, sizeOf } from "./files.js?v=4";
+import { FFT, getFile, isKept, sizeOf } from "./files.js?v=5";
 
 const SR = 16000;
 

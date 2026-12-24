@@ -1,4 +1,4 @@
-// おしゃべりの記録 — 部品の受け取りと、音の計算の共通部分
+// ポチたま会話 — 部品の受け取りと、音の計算の共通部分
 const CACHE = "oshaberi-models-1";
 export const MODELS = await (await fetch("./models/list.json", { cache: "no-cache" })).json();
 const base = import.meta.url;

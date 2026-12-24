@@ -1,5 +1,5 @@
-// おしゃべりの記録 — 言葉の処理（絵文字・題名・X の文章の読み取り・歌詞）と、発言の区切り
-import { EMOJI, THINGS, DULL, FIGHT, GRAVE } from "./data.js?v=4";
+// ポチたま会話 — 言葉の処理（絵文字・題名・X の文章の読み取り・歌詞）と、発言の区切り
+import { EMOJI, THINGS, DULL, FIGHT, GRAVE } from "./data.js?v=5";
 
 const nfkc = (s) => s.normalize("NFKC");
 const uniq = (a) => [...new Set(a)];
@@ -112,13 +112,25 @@ export function topicWords(messages, count = 2) {
   const where = (w) => Math.max(0, texts.findIndex((t) => t.includes(w)));
   return [...score].sort((a, b) => b[1] - a[1]).slice(0, count).map(([w]) => w).sort((a, b) => where(a) - where(b));
 }
-export const makeTitle = (messages) => { const w = topicWords(messages); return w.length ? `${w.join("と")}の話` : "おしゃべり"; };
+export const DEFAULT_TITLE = "ポチたま会話";
+export const makeTitle = (messages) => { const w = topicWords(messages); return w.length ? `${w.join("と")}の話` : DEFAULT_TITLE; };
 
 /** 2つの文に共通する、内容を表す言葉（「プリン」「温泉」など） */
 export function commonWords(a, b) {
   a = nfkc(a); b = nfkc(b);
   const words = uniq([...(a.match(/[ァ-ヶー]{2,}|[一-鿿々]{2,}/g) ?? []), ...EMOJI.slice(...THINGS).flatMap(([ws]) => ws.filter((w) => a.includes(w)))]);
   return words.filter((w) => b.includes(w) && !DULL.has(w));
+}
+
+// ───────────── 名前を呼ばれたか ─────────────
+/** 「たま、おいで」で気づき、「たまに」「たまご」「あたま」では気づかないように、前後の字も見る */
+export function isCalled(name, text) {
+  const hira = (s) => s.replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 96)), n = nfkc(callName(name)), t = nfkc(text);
+  if (!/^[ぁ-んァ-ヶー]+$/.test(n)) return t.includes(n);
+  const esc = hira(n), kata = esc.replace(/[ぁ-ん]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 96));
+  if (new RegExp(`(?<![ァ-ヶー])${kata}(?![ァ-ヶ])`).test(t)) return true;
+  if (/[ァ-ヶ]/.test(n) && n !== kata && t.includes(n)) return true;      // 「ワンちゃん」のように、かなが混ざった名前
+  return new RegExp(`(?<![ぁ-んァ-ヶー一-鿿])${esc}(?=ちゃん|くん|さん|おいで|[、。,.!！?？ー〜~\\s]|はどう|も(?!し)|って|$)`).test(t);
 }
 
 // ───────────── 返事 ─────────────
@@ -267,7 +279,7 @@ export function rapWords(said) {
   const texts = said.map((m) => japanese(m) || m.text), all = texts.join("");
   if (GRAVE.some((w) => all.includes(w))) return { mood: "grave", lines: [] };
   const words = topicWords(said, 6), where = (w) => Math.max(0, texts.findIndex((t) => t.includes(w))), last = said.length - 1;
-  const first = words[0] ?? "おしゃべり", second = words.slice(1).find((w) => where(w) !== where(first)) ?? "";      // 別の発言から選ぶ
+  const first = words[0] ?? "会話", second = words.slice(1).find((w) => where(w) !== where(first)) ?? "";      // 別の発言から選ぶ
   const hot = texts.flatMap((t, i) => (FIGHT.some((w) => t.includes(w)) ? [i] : []));
   if (hot.length >= 2) {
     const reply = hot.find((i) => said[i].name !== said[hot[0]].name) ?? hot[hot.length - 1];

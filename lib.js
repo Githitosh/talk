@@ -1,0 +1,263 @@
+// おしゃべりの記録 — 言葉の処理（絵文字・題名・X の文章の読み取り・歌詞）と、発言の区切り
+import { EMOJI, THINGS, DULL, FIGHT, GRAVE } from "./data.js";
+
+const nfkc = (s) => s.normalize("NFKC");
+const uniq = (a) => [...new Set(a)];
+
+// ───────────── 発言の区切り ─────────────
+export const BLOCK = 0.03, MIN_LEVEL = 0.004, SR = 16000;
+const END_SILENCE = 0.7, MAX_UTTERANCE = 20;
+export const rms = (x) => { let s = 0; for (const v of x) s += v * v; return x.length ? Math.sqrt(s / x.length) : 0; };
+
+/** 音のかたまりが声と言える大きさかを、周囲の雑音の大きさに合わせて判定する */
+export class Loudness {
+  recent = [];
+  test(level) {
+    this.recent.push(level);
+    if (this.recent.length > 133) this.recent.shift();
+    // 話し声には必ず短い切れ目があるので、直近4秒の静かなところを周囲の雑音の大きさとみなす
+    const s = Float64Array.from(this.recent).sort();
+    return level > Math.max(MIN_LEVEL, 2.5 * s[Math.floor((s.length - 1) * 0.1)]);
+  }
+}
+
+/** 発言の始まりと終わりを見つけて、1つずつ切り出す */
+export class Segmenter {
+  constructor(rate) { this.rate = rate; this.loud = new Loudness(); this.before = []; this.reset(); }
+  reset() { this.speaking = false; this.blocks = []; this.before = []; this.run = this.quiet = this.voiced = 0; }
+  feed(block, level = rms(block)) {
+    const loud = this.loud.test(level);
+    if (!this.speaking) {
+      this.before.push(block);
+      if (this.before.length > 13) this.before.shift();
+      this.run = loud ? this.run + 1 : 0;
+      if (this.run >= 3) {
+        this.speaking = true;
+        this.blocks = [...this.before];
+        this.start = Date.now() - this.blocks.length * BLOCK * 1000;
+        this.quiet = 0; this.voiced = this.run;
+      }
+      return null;
+    }
+    this.blocks.push(block);
+    this.quiet = loud ? 0 : this.quiet + 1;
+    if (loud) this.voiced++;
+    return this.quiet * BLOCK >= END_SILENCE || this.blocks.length * BLOCK >= MAX_UTTERANCE ? this.flush() : null;
+  }
+  /** たまっている発言を取り出す。短すぎる音（物音など）は捨てる */
+  flush() {
+    const { blocks, voiced, start } = this, extra = this.quiet - Math.round(0.2 / BLOCK);
+    this.reset();
+    if (voiced * BLOCK < 0.25) return null;
+    return { audio: to16k(glue(extra > 0 ? blocks.slice(0, -extra) : blocks), this.rate), start };
+  }
+}
+
+export function glue(blocks) {
+  const out = new Float32Array(blocks.reduce((s, b) => s + b.length, 0));
+  let at = 0;
+  for (const b of blocks) { out.set(b, at); at += b.length; }
+  return out;
+}
+
+export function to16k(x, rate) {
+  if (rate === SR) return x;
+  const n = Math.floor((x.length * SR) / rate), out = new Float32Array(n), cut = Math.min(1, SR / rate) * 0.95, half = 12 / cut;
+  for (let i = 0; i < n; i++) {
+    const c = (i * rate) / SR, a = Math.max(0, Math.ceil(c - half)), b = Math.min(x.length - 1, Math.floor(c + half));
+    let s = 0;
+    for (let k = a; k <= b; k++) {
+      const d = k - c, p = Math.PI * d * cut;
+      s += x[k] * (p ? Math.sin(p) / p : 1) * (0.5 + 0.5 * Math.cos((Math.PI * d) / half));
+    }
+    out[i] = s * cut;
+  }
+  return out;
+}
+
+// ───────────── 絵文字と題名 ─────────────
+/** 発言に合う絵文字を選ぶ。一度使った言葉は消していく（「花火」で「花」の絵文字まで付けない） */
+export function pickEmoji(text) {
+  let t = nfkc(text), found = [];
+  for (const [words, e] of EMOJI) {
+    const hits = words.filter((w) => t.includes(w));
+    if (hits.length && !found.includes(e)) found.push(e);
+    for (const w of hits) t = t.replaceAll(w, "　");
+  }
+  if (FIGHT.some((w) => text.includes(w))) found = found.filter((e) => !"😄💖🥰👍🎶💕✨".includes(e));      // 怒っているかもしれない発言に、楽しそうな絵文字を付けない
+  return found.slice(0, 3).join("");
+}
+
+/** 日本語での内容（外国語の発言なら翻訳） */
+export const japanese = (m) => (m.lang === "ja" ? m.text : m.trLang === "ja" ? m.tr : "") || "";
+
+/** 会話によく出る、内容を表す言葉を count 個まで選び、出てきた順に返す */
+export function topicWords(messages, count = 2) {
+  const score = new Map(), names = new Set(messages.map((m) => m.name)), texts = messages.map((m) => nfkc(japanese(m)));
+  texts.forEach((text, i) => {
+    const words = uniq([...(text.match(/[ァ-ヶー]{2,}|[一-鿿々]{2,}/g) ?? []), ...["海", "桜", "猫", "犬", "花", "雪", "星", "靴", "歌", "本屋"].filter((w) => text.includes(w))]);
+    for (const w of words) {
+      if (DULL.has(w) || names.has(w) || words.some((o) => w !== o && o.includes(w))) continue;
+      score.set(w, (score.get(w) ?? 0) + (pickEmoji(w) ? 1.6 : 1) * (1 + 0.5 / (i + 1)));
+    }
+  });
+  const where = (w) => Math.max(0, texts.findIndex((t) => t.includes(w)));
+  return [...score].sort((a, b) => b[1] - a[1]).slice(0, count).map(([w]) => w).sort((a, b) => where(a) - where(b));
+}
+export const makeTitle = (messages) => { const w = topicWords(messages); return w.length ? `${w.join("と")}の話` : "おしゃべり"; };
+
+/** 2つの文に共通する、内容を表す言葉（「プリン」「温泉」など） */
+export function commonWords(a, b) {
+  a = nfkc(a); b = nfkc(b);
+  const words = uniq([...(a.match(/[ァ-ヶー]{2,}|[一-鿿々]{2,}/g) ?? []), ...EMOJI.slice(...THINGS).flatMap(([ws]) => ws.filter((w) => a.includes(w)))]);
+  return words.filter((w) => b.includes(w) && !DULL.has(w));
+}
+
+// ───────────── 直したところの表示 ─────────────
+/** 2つの文の、同じところと違うところを並べる */
+function diff(a, b) {
+  a = [...a]; b = [...b];
+  const L = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const ops = [];
+  let i = 0, j = 0, same = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) { i++; j++; same++; continue; }
+    const i0 = i, j0 = j;
+    while ((i < a.length || j < b.length) && !(i < a.length && j < b.length && a[i] === b[j])) if (j >= b.length || (i < a.length && L[i + 1][j] >= L[i][j + 1])) i++; else j++;
+    ops.push([i0, i, j0, j]);
+  }
+  return { ops, a, b, ratio: a.length + b.length ? (2 * same) / (a.length + b.length) : 1 };
+}
+/** AI の直しが、間違い直しの範囲に収まっているか（丸ごとの書き換えは採らない） */
+export const isSmallFix = (old, now) => !!now && diff(old, now).ratio >= 0.5 && Math.abs(now.length - old.length) <= Math.max(4, old.length * 0.3);
+/** どこを直したかを「空服 → 空腹」の形で示す */
+export function showFix(old, now) {
+  const { ops, a, b } = diff(old, now), parts = [], word = /[一-鿿ァ-ヶー]/;
+  for (let [i, j, k, l] of ops) {
+    if (!(a.slice(i, j).join("") + b.slice(k, l).join("")).replace(/[。、？！?! ]/g, "")) continue;
+    while (i > 0 && k > 0 && word.test(a[i - 1]) && a[i - 1] === b[k - 1]) { i--; k--; }      // 熟語の頭から見せる
+    while (j < a.length && l < b.length && word.test(a[j]) && a[j] === b[l]) { j++; l++; }
+    parts.push(`${a.slice(i, j).join("") || "（なし）"} → ${b.slice(k, l).join("") || "（なし）"}`);
+  }
+  return uniq(parts).join("、") || "句読点を整えました";
+}
+
+// ───────────── X の文章の読み取り ─────────────
+const X_DATE = /^(\d+\s?(秒|分|時間|日)(前)?|(\d{4}年)?\d{1,2}月\d{1,2}日|\d+\s?[smhd]|(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}(, \d{4})?)$/;
+const X_COUNT = /^[\d,.]+\s?(万|億|千|K|M|B)?$/;
+const X_NOISE = /^(固定(済み)?|固定されたポスト|Pinned|さらに表示|もっと見る|Show more|ALT|GIF|動画|画像|引用|Quote|広告|Ad|認証済みアカウント|Verified account|\d+:\d\d(:\d\d)?|.*(さんが)?リポスト(しました)?|.* reposted|ポストを翻訳|投稿を翻訳|Translate post|Show translation|返信先.*|Replying to.*|·|・)$/;
+const X_END = /^(おすすめユーザー|いまどうしてる？?|関連性の高いアカウント|トレンド|利用規約|Who to follow|You might like|What’s happening|What's happening|Terms of Service|Relevant people)$/;
+const HANDLE = /^@\w{1,15}$/;
+
+/** X のプロフィール画面を全部選んでコピーした文字から、名前と投稿を読み取る */
+export function readXText(text, today = new Date()) {
+  const lines = text.replaceAll("\u00a0", " ").split(/\r?\n/).map((s) => s.trim().replaceAll("\u200b", "")).filter(Boolean).flatMap((s) => {
+    const m = s.match(/^(@\w{1,15})\s*[·・]\s*(.+)$/);      // 「@名前 · 21時間」が1行のこともあるので、分けてそろえる
+    return m && X_DATE.test(m[2]) ? [m[1], "·", m[2]] : [s];
+  });
+  const heads = [], alone = [];
+  for (let i = 1; i < lines.length; i++) if (HANDLE.test(lines[i])) (i < lines.length - 2 && "·・".includes(lines[i + 1]) && X_DATE.test(lines[i + 2]) ? heads : alone).push(i);
+  const nameBefore = (i) => { while (i > 0 && X_NOISE.test(lines[i - 1])) i--; return [i - 1, i > 0 ? lines[i - 1] : ""]; };
+  if (!heads.length) return alone.length && /フォロワー|Followers/.test(text) ? { user: lines[alone[0]].slice(1), name: nameBefore(alone[0])[1], posts: [] } : null;
+
+  const users = heads.map((i) => lines[i]), times = (u) => users.filter((v) => v === u).length;      // 画面の持ち主は、いちばん多く投稿している人
+  const owner = alone.filter((i) => i < heads[0]).map((i) => lines[i]).find((u) => users.includes(u)) ?? uniq(users).reduce((a, b) => (times(b) > times(a) ? b : a));
+  const posts = [];
+  heads.forEach((i, n) => {
+    if (lines[i] !== owner) return;                 // ほかの人の投稿（リポストなど）は使わない
+    let body = lines.slice(i + 3, n + 1 < heads.length ? nameBefore(heads[n + 1])[0] : lines.length);
+    const k = body.findIndex((s, j) => X_END.test(s) || (X_COUNT.test(s) && body.slice(j, j + 4).every((r) => X_COUNT.test(r) || X_NOISE.test(r) || X_END.test(r))));
+    if (k >= 0) body = body.slice(0, k);            // 返信やいいねの数、欄外の見出しが始まったら、そこで本文は終わり
+    while (body.length && X_NOISE.test(body[body.length - 1])) body.pop();
+    let said = "", after = false;
+    for (const s of body) {                         // @名前 や #タグ は1行だけ離れてコピーされるので、前後につなぐ
+      const tag = /^[@#＃][\p{L}\p{N}_ー]+$/u.test(s);
+      said += (!said || (after && "’'、。,.!?！？）)".includes(s[0])) ? "" : tag || after ? " " : "\n") + s;
+      after = tag;
+    }
+    if (said.trim()) posts.push({ text: said.trim(), date: xDate(lines[i + 2], today) });
+  });
+  return { user: owner.slice(1), name: nameBefore(heads[users.indexOf(owner)])[1], posts };
+}
+
+function xDate(s, today) {
+  let m = s.match(/^(\d+)\s?(秒|分|時間|日|s|m|h|d)/);
+  if (m && !s.includes("月") && !/^[A-Z]/.test(s)) {
+    const t = new Date(today - m[1] * { 秒: 1e3, s: 1e3, 分: 6e4, m: 6e4, 時間: 36e5, h: 36e5, 日: 864e5, d: 864e5 }[m[2]]);
+    return `${t.getFullYear()}年${t.getMonth() + 1}月${t.getDate()}日`;
+  }
+  m = s.match(/^([A-Z][a-z]{2})[a-z]*\.? (\d{1,2})(?:, (\d{4}))?$/);
+  if (m) return `${m[3] ?? today.getFullYear()}年${"Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ").indexOf(m[1]) + 1}月${m[2]}日`;
+  return s.includes("年") ? s : `${today.getFullYear()}年${s}`;
+}
+
+/** 手で入れた文章を、空の行か改行ごとに1つの投稿とみなす */
+export const plainPosts = (text) => (/\n\s*\n/.test(text.trim()) ? text.trim().split(/\n\s*\n/) : text.trim().split("\n")).map((t) => ({ text: t.trim(), date: "" })).filter((p) => p.text.length >= 4);
+
+/** 投稿から、声に出さないもの（リンク・絵文字・記号）を除いた文 */
+export function spoken(text) {
+  let t = text.replace(/https?:\/\/\S+|\b[\w.-]+\.(com|jp|net|org|gov|be|me|io|ly)\/\S*|pic\.\S+/g, "").replace(/(\s*[#＃][\p{L}\p{N}_]+)+\s*$/u, "")
+    .replace(/[@#＃]([\p{L}\p{N}_]+)/gu, (_, w) => w.replaceAll("_", " ")).replace(/[\p{So}\p{Sk}\p{Extended_Pictographic}\u{1F000}-\u{1FFFF}]/gu, (c) => (/[\d#*]/.test(c) ? c : " "));
+  t = t.replace(/[\s\u200d\ufe0f]*\n[\s\u200d\ufe0f]*/g, "。").replace(/([。、！？!?…])。+/g, "$1").replace(/[\s\u200d\ufe0f]+/g, " ").replace(/^[ 。]+|[ 。]+$/g, "");
+  if (t.length > 120) {                             // 長い投稿は、切りのよいところまで
+    const cut = Math.max(...[..."。！？!?"].map((c) => t.lastIndexOf(c, 119)));
+    t = cut > 30 ? t.slice(0, cut + 1) : t.slice(0, 118) + "…";
+  }
+  return t;
+}
+/** 声に出すときの呼び名。「はなこ@喫茶店めぐり」なら「はなこ」 */
+export const callName = (name) => name.split(/[@＠|｜/／(（[【:：☆★]/)[0].replace(/[\p{So}\p{Sk}\p{Extended_Pictographic}\ufe0f\u200d]/gu, (c) => (/[\d#*]/.test(c) ? c : "")).trim() || name;
+/** 話した投稿を覚えておくための番号 */
+export function postMark(p) { let h = 2166136261; for (const c of p.text) h = Math.imul(h ^ c.codePointAt(0), 16777619); return h >>> 0; }
+
+/** X の「データのアーカイブ」（自分のデータを無料で受け取れる公式の機能）から、自分の内容を読む */
+export async function readXArchive(file) {
+  const tail = new DataView(await file.slice(Math.max(0, file.size - 66000)).arrayBuffer());
+  let e = tail.byteLength - 22;
+  while (e >= 0 && tail.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error("zip ファイルではありません");
+  const at = tail.getUint32(e + 16, true), dir = new DataView(await file.slice(at, at + tail.getUint32(e + 12, true)).arrayBuffer()), files = new Map();
+  for (let p = 0; p + 46 <= dir.byteLength && dir.getUint32(p, true) === 0x02014b50;) {
+    const n = dir.getUint16(p + 28, true), name = new TextDecoder().decode(new Uint8Array(dir.buffer, p + 46, n));
+    files.set(name, { how: dir.getUint16(p + 10, true), size: dir.getUint32(p + 20, true), at: dir.getUint32(p + 42, true) });
+    p += 46 + n + dir.getUint16(p + 30, true) + dir.getUint16(p + 32, true);
+  }
+  const open = async (name) => {
+    const f = files.get(name);
+    if (!f) throw new Error(`${name} がありません`);
+    const h = new DataView(await file.slice(f.at, f.at + 30).arrayBuffer()), s = f.at + 30 + h.getUint16(26, true) + h.getUint16(28, true), raw = file.slice(s, s + f.size);
+    return f.how ? new Response(raw.stream().pipeThrough(new DecompressionStream("deflate-raw"))).blob() : raw;
+  };
+  const part = async (name) => { const s = await (await open(`data/${name}.js`)).text(); return JSON.parse(s.slice(s.indexOf("=") + 1)); };
+  const plain = (s) => s.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&").trim();
+  const me = (await part("account"))[0].account;
+  const posts = (await part("tweets")).map((t) => t.tweet).filter((t) => !t.full_text.startsWith("RT @") && !t.in_reply_to_status_id_str)
+    .map((t) => ({ t: new Date(t.created_at), text: plain(t.full_text) })).sort((a, b) => b.t - a.t).slice(0, 300)
+    .map(({ t, text }) => ({ text, date: `${t.getFullYear()}年${t.getMonth() + 1}月${t.getDate()}日` }));
+  let image = null;
+  try {
+    const url = (await part("profile"))[0].profile.avatarMediaUrl.split("/").pop();
+    image = await open([...files.keys()].find((n) => n.startsWith("data/profile_media/") && n.includes(url)));
+  } catch { /* 写真が入っていないこともある */ }
+  return { user: me.username, name: me.accountDisplayName, posts, image };
+}
+
+// ───────────── ラップの歌詞 ─────────────
+/** 会話に出てきた言葉と名前を、語るような短い文に当てはめて韻を踏む。lines は [フレーズ, 発言の番号] */
+export function rapWords(said) {
+  const texts = said.map((m) => japanese(m) || m.text), all = texts.join("");
+  if (GRAVE.some((w) => all.includes(w))) return { mood: "grave", lines: [] };
+  const words = topicWords(said, 6), where = (w) => Math.max(0, texts.findIndex((t) => t.includes(w))), last = said.length - 1;
+  const first = words[0] ?? "おしゃべり", second = words.slice(1).find((w) => where(w) !== where(first)) ?? "";      // 別の発言から選ぶ
+  const hot = texts.flatMap((t, i) => (FIGHT.some((w) => t.includes(w)) ? [i] : []));
+  if (hot.length >= 2) {
+    const reply = hot.find((i) => said[i].name !== said[hot[0]].name) ?? hot[hot.length - 1];
+    const peace = texts.slice(-3).some((t) => ["ごめん", "ありがと", "許す", "ゆるす", "仲直り"].some((w) => t.includes(w)));
+    return { mood: "fight", lines: [[`${first}で もめだした`, where(first)], [`${said[hot[0]].name}が 攻めだした`, hot[0]], [`${said[reply].name}も 言いだした`, reply], [peace ? "なかよく 笑いだした" : "ラップが 止めだした", last]] };
+  }
+  let star = said.findIndex((m) => m.liked);
+  if (star < 0) star = said.reduce((a, m, i) => { const v = (k) => [...pickEmoji(japanese(said[k]))].length * 1000 + said[k].text.length; return v(i) > v(a) ? i : a; }, 0);
+  const people = new Set(said.map((m) => m.name)).size;
+  return { mood: "fun", lines: [[`${first}で 始まった`, where(first)], [second ? `${second}で 笑った` : people === 2 ? "ふたりで 笑った" : "みんなで 笑った", second ? where(second) : said.length >> 1], [`${said[star].name}が 語った`, star], ["いい日だと わかった", last]] };
+}

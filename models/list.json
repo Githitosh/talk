@@ -1,0 +1,152 @@
+{
+ "speaker": {
+  "size": 26530589,
+  "parts": [
+   {
+    "file": "speaker.1.bin",
+    "size": 26530589,
+    "sha": "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b"
+   }
+  ]
+ },
+ "vocab": {
+  "size": 816730,
+  "parts": [
+   {
+    "file": "vocab.1.bin",
+    "size": 816730,
+    "sha": "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126"
+   }
+  ]
+ },
+ "base-enc": {
+  "size": 29120534,
+  "parts": [
+   {
+    "file": "base-enc.1.bin",
+    "size": 29120534,
+    "sha": "0b8fb1304b6109976038efff5ace81720e00386f3ff6b54ee8c75291ca0a1e11"
+   }
+  ]
+ },
+ "small-enc": {
+  "size": 112442483,
+  "parts": [
+   {
+    "file": "small-enc.1.bin",
+    "size": 40000000,
+    "sha": "e3933153d2946d132a2c6db33cd4060d1f12389633c66aa424893139265ff3b4"
+   },
+   {
+    "file": "small-enc.2.bin",
+    "size": 40000000,
+    "sha": "14b9c9d9d56a3f7c71716923e6a371d60f97b32959811d2ebe28e2fde4e9cdc3"
+   },
+   {
+    "file": "small-enc.3.bin",
+    "size": 32442483,
+    "sha": "94f55441c0b903d5326b68d687208bd325f14464531e8942c5d12ce99b97bc46"
+   }
+  ]
+ },
+ "base-dec": {
+  "size": 51278522,
+  "parts": [
+   {
+    "file": "base-dec.1.bin",
+    "size": 40000000,
+    "sha": "424bd61165ec93a92fe972b6786912a9fd2a89a8f41644ea66c5737aeb31e969"
+   },
+   {
+    "file": "base-dec.2.bin",
+    "size": 11278522,
+    "sha": "ec25d96afb5e732c3f9595d70b656f00980d37d6c5e47fe9245c22b591aa3f33"
+   }
+  ]
+ },
+ "small-dec": {
+  "size": 142853988,
+  "parts": [
+   {
+    "file": "small-dec.1.bin",
+    "size": 40000000,
+    "sha": "4bc13e0ea5b62fb3715317cb1961e0660c5ee5670c27fd9aa49d8239ca7f688f"
+   },
+   {
+    "file": "small-dec.2.bin",
+    "size": 40000000,
+    "sha": "0431701662de23c7449d31395532e5b8380a85eee11b3b7fc4451a935f3b85bd"
+   },
+   {
+    "file": "small-dec.3.bin",
+    "size": 40000000,
+    "sha": "a6af93e7785ed82b9f07c935431ea7474927873050a9b114f09a2fdc6aa900f6"
+   },
+   {
+    "file": "small-dec.4.bin",
+    "size": 22853988,
+    "sha": "6f1c2e13ae2a8db0955603bf11099062942555ebb5f4dcf172e63c788934180f"
+   }
+  ]
+ },
+ "jt-sys": {
+  "size": 21648134,
+  "parts": [
+   {
+    "file": "jt-sys.1.bin",
+    "size": 21648134,
+    "sha": "1ce27c32ebf1335387eb690bf6df81b394f0034887d7f4cc1079680eae76ead6"
+   }
+  ]
+ },
+ "jt-matrix": {
+  "size": 1848250,
+  "parts": [
+   {
+    "file": "jt-matrix.1.bin",
+    "size": 1848250,
+    "sha": "4b9df21d7045311be9ec53f5695454ab19ef904061c5e18514a1b054a3aa2c0d"
+   }
+  ]
+ },
+ "jt-char": {
+  "size": 643,
+  "parts": [
+   {
+    "file": "jt-char.1.bin",
+    "size": 643,
+    "sha": "fb1d84f9a69bf6799fdfbaf9c291aa9965d7a3bad5572423f25be8d1ea6959f9"
+   }
+  ]
+ },
+ "jt-unk": {
+  "size": 777,
+  "parts": [
+   {
+    "file": "jt-unk.1.bin",
+    "size": 777,
+    "sha": "3525164bf1b714df9f580050e3a4f64c7bb71ebabd835a09440a422706cf6c76"
+   }
+  ]
+ },
+ "voice-f": {
+  "size": 605506,
+  "parts": [
+   {
+    "file": "voice-f.1.bin",
+    "size": 605506,
+    "sha": "c28191733eeb2d662883e6935d63f99a97fac8bc39798680a35d2239eeadb871"
+   }
+  ]
+ },
+ "voice-m": {
+  "size": 816226,
+  "parts": [
+   {
+    "file": "voice-m.1.bin",
+    "size": 816226,
+    "sha": "32918d72745e0b08e69bd3b3d7df485007c25c9ac314237100c14541eb61bbe9"
+   }
+  ]
+ }
+}

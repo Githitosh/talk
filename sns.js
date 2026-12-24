@@ -1,7 +1,7 @@
 // ポチたま会話 — SNS の公開の投稿を、それぞれの公式の API で読む（鍵もログインも使わない）
 // つながる先は、ここに書いた所だけ。index.html と sw.js の connect-src も、同じ内容にそろえる
 // X は、投稿を自動で読む公式の API が有料なので、ここには入れない（貼り付けか、自分のデータから入れる）
-import { T } from "./i18n.js?v=8";
+import { T } from "./i18n.js?v=9";
 
 /** 名前、書き方の例、サーバー、投稿を開くページ */
 export const SERVICES = {
@@ -60,7 +60,7 @@ const readers = {
     // 「ログインしていない人に見せない」を選んでいる人の投稿は、読めても使わない
     if (who.labels?.some((l) => l.val === "!no-unauthenticated")) throw new Error(T`この人は、ログインしていない人に投稿を見せない設定にしています。`);
     const { feed = [] } = await ask(`${at}app.bsky.feed.getAuthorFeed?actor=${encodeURIComponent(who.did)}&limit=100&filter=posts_no_replies`);
-    return { user: who.handle, name: who.displayName, icon: who.avatar, posts: feed.filter((f) => !f.reason && !f.reply && f.post?.author?.did === who.did && !f.post.labels?.length).map((f) => ({ text: f.post.record?.text, date: f.post.record?.createdAt })) };
+    return { user: who.handle, name: who.displayName, icon: () => blueskyIcon(who), posts: feed.filter((f) => !f.reason && !f.reply && f.post?.author?.did === who.did && !f.post.labels?.length).map((f) => ({ text: f.post.record?.text, date: f.post.record?.createdAt })) };
   },
   async mastodon(user) {
     const at = "https://mastodon.social/api/v1/accounts/", who = await ask(`${at}lookup?acct=${encodeURIComponent(user.split("@")[0])}`), list = [];
@@ -79,8 +79,15 @@ const readers = {
 };
 /** 名前・アイコン・最近の投稿を読む。アイコンは取れなくても続ける */
 export async function readSns(service, user, withIcon = true) {
-  const r = await readers[service](user), image = withIcon && r.icon ? await readIcon(r.icon).catch(() => null) : null;
+  const r = await readers[service](user), image = withIcon && r.icon ? await (typeof r.icon === "string" ? readIcon(r.icon) : r.icon()).catch(() => null) : null;
   return { service, user: r.user, name: String(r.name || r.user.split(/[@.]/)[0]).trim().slice(0, 50), image, posts: some(r.posts) };
+}
+/** Bluesky の画像の配信元は、ほかのページからは読めないので、本人のデータが置いてある所（公式の名簿で分かる）から読む */
+async function blueskyIcon(who) {
+  const cid = who.avatar?.match(/\/(baf[a-z2-7]+)(?:@\w+)?$/)?.[1];
+  if (!cid || !/^did:plc:[a-z2-7]+$/.test(who.did)) return null;
+  const at = (await ask(`https://plc.directory/${who.did}`)).service?.find((v) => v.id.endsWith("#atproto_pds"))?.serviceEndpoint ?? "";
+  return /^https:\/\/[\w.-]+\.host\.bsky\.network$/.test(at) ? readIcon(`${at}/xrpc/com.atproto.sync.getBlob?did=${who.did}&cid=${cid}`) : null;
 }
 /** アイコンを受け取り、小さな画像にして手元に残す */
 async function readIcon(url) {

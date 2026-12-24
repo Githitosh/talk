@@ -1,12 +1,12 @@
 // ポチたま会話 — 画面と、全体の流れ
 // 声・文字・写真は、この端末のブラウザの中だけに残る。外とつながるのは、利用者が「送る」を押したときと、
 // SNS の人の公開の投稿を読むとき（sns.js に書いた公式の API だけ）。会話の内容は送らない。
-import { COLORS, AVOID } from "./data.js?v=8";
-import { T, english, setUi, tx } from "./i18n.js?v=8";
-import { SERVICES, goodUser, readAccount, readSns } from "./sns.js?v=8";
-import { BLOCK, Guests, Loudness, Segmenter, callName, closeness, defaultTitle, ease, glue, isCalled, isJa, isReply, isSmallFix, makeTitle, phrases, pickEmoji, plainPosts, postMark, rapWords, readXArchive, readXText, rms, showFix, to16k } from "./lib.js?v=8";
+import { COLORS, AVOID } from "./data.js?v=9";
+import { T, english, setUi, tx } from "./i18n.js?v=9";
+import { SERVICES, goodUser, readAccount, readSns } from "./sns.js?v=9";
+import { BLOCK, Guests, Loudness, Segmenter, callName, closeness, defaultTitle, ease, glue, isCalled, isJa, isReply, isSmallFix, makeTitle, phrases, pickEmoji, plainPosts, postMark, rapWords, readXArchive, readXText, rms, showFix, to16k } from "./lib.js?v=9";
 
-const VERSION = 8;
+const VERSION = 9;
 const ENROLL_SEC = 6, ENROLL_LIMIT = 40, JOIN_PAUSE = 1.2, JOIN_EVERY = 20, JOINS_IN_A_ROW = 3, RAP_VERSION = 2;
 const MINE = 0, BLUE = 1, WHITE = 6;
 const VOICES = { get f() { return T`女性`; }, get f2() { return T`女性・低め`; }, get m() { return T`男性`; }, get m2() { return T`男性・高め`; } };
@@ -168,9 +168,9 @@ class Helper {
   ask(job, data = {}, move = []) { this.start(); return new Promise((ok, ng) => { this.wait.set(++this.n, [ok, ng]); const q = [{ id: this.n, job, ...data }, move]; if (this.queue) this.queue.push(q); else this.w.postMessage(...q); }); }
   stop() { this.w?.terminate(); this.w = null; for (const p of this.wait.values()) p[1](new Error(T`止めました`)); this.wait.clear(); }
 }
-const engine = new Helper("./engine.js?v=8", (p) => { S.progress = p.progress; if (p.net) S.fetching = true; refresh(); prepareBar(); });
+const engine = new Helper("./engine.js?v=9", (p) => { S.progress = p.progress; if (p.net) S.fetching = true; refresh(); prepareBar(); });
 let loadNews = "";                                   // 声の部品を受け取っている間のお知らせ。済んだら消す
-const voicer = new Helper("./voice.js?v=8", (p) => { if (p.progress < 1) say(loadNews = T`声の部品を受け取っています… ${Math.round(p.progress * 100)}%（はじめの1回だけ）`, [], 60); else if (S.news[0] === loadNews) quiet(); });
+const voicer = new Helper("./voice.js?v=9", (p) => { if (p.progress < 1) say(loadNews = T`声の部品を受け取っています… ${Math.round(p.progress * 100)}%（はじめの1回だけ）`, [], 60); else if (S.news[0] === loadNews) quiet(); });
 
 /** いまの状態 */
 const S = { mode: "check", progress: 0, fetching: false, recording: null, mic: null, pending: 0, levels: [0, 0, 0, 0, 0], silentSince: null, hearing: false,
@@ -448,7 +448,7 @@ async function openMic(onblock, onend) {
   const mic = { rate: 0, last: now(), close() { if (closed) return; closed = true; if (node) node.port.onmessage = null; from?.disconnect(); stream.getTracks().forEach((t) => { t.onended = null; t.stop(); }); session("playback"); } };
   const connect = async () => {
     const c = await openAudio();
-    if (!withMic.has(c)) { await c.audioWorklet.addModule("./mic.js?v=8"); withMic.add(c); }
+    if (!withMic.has(c)) { await c.audioWorklet.addModule("./mic.js?v=9"); withMic.add(c); }
     mic.rate = c.sampleRate;
     from = c.createMediaStreamSource(stream); node = new AudioWorkletNode(c, "mic", { numberOfOutputs: 0 });
     node.port.onmessage = ({ data }) => { mic.last = now(); came = true; onblock(data, mic.rate); };
@@ -1446,7 +1446,7 @@ function addSns(service = "x", d = {}) {
         el("div.row", { style: "margin:10px 0" }, btn(T`X で開く`, () => { let u = ""; try { u = readAccount(user.value).user; } catch { /* まだ入れていない */ } window.open(u ? SERVICES.x.page(u) : "https://x.com/explore", "_blank", "noopener"); }, "plain.s"), btn(T`貼り付け`, paste, "s"), btn(T`自分のデータから`, archive, "plain.s")), text],
     info, box, !auto ? el("p.small", { style: "margin-top:8px" }, T`X の投稿を自動で読む公式の方法は有料なので、使っていません。`) : "",
     el("div.row.end", {}, btn(T`やめる`, closeSheet, "plain"), done));
-  paint();
+  paint(auto && d.posts.length && !d.image ? T`アイコンは読み込めませんでした。「＋」を押すと、写真から選べます。` : "");
 }
 /** 登録する。同じ人なら、投稿を足す */
 function keepSns(d) {

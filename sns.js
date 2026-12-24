@@ -1,7 +1,7 @@
 // ポチたま会話 — SNS の公開の投稿を、それぞれの公式の API で読む（鍵もログインも使わない）
 // つながる先は、ここに書いた所だけ。index.html と sw.js の connect-src も、同じ内容にそろえる
 // X は、投稿を自動で読む公式の API が有料なので、ここには入れない（貼り付けか、自分のデータから入れる）
-import { T } from "./i18n.js?v=9";
+import { T } from "./i18n.js?v=10";
 
 /** 名前、書き方の例、サーバー、投稿を開くページ */
 export const SERVICES = {
@@ -92,7 +92,7 @@ async function blueskyIcon(who) {
 /** アイコンを受け取り、小さな画像にして手元に残す */
 async function readIcon(url) {
   const res = await fetch(url, { signal: AbortSignal.timeout(15000), credentials: "omit", referrerPolicy: "no-referrer" }), blob = await res.blob();
-  if (!res.ok || !blob.type.startsWith("image/") || blob.size > 8e6) return null;
+  if (!res.ok || blob.size > 8e6) return null;       // 種類は書かれていないことがあるので、開いてみて確かめる
   const im = await createImageBitmap(blob), c = document.createElement("canvas"), z = 192 / Math.min(im.width, im.height);
   c.width = c.height = 192;
   const g = c.getContext("2d");

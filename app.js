@@ -1,12 +1,12 @@
 // ポチたま会話 — 画面と、全体の流れ
 // 声・文字・写真は、この端末のブラウザの中だけに残る。外とつながるのは、利用者が「送る」を押したときと、
 // SNS の人の公開の投稿を読むとき（sns.js に書いた公式の API だけ）。会話の内容は送らない。
-import { COLORS, AVOID } from "./data.js?v=9";
-import { T, english, setUi, tx } from "./i18n.js?v=9";
-import { SERVICES, goodUser, readAccount, readSns } from "./sns.js?v=9";
-import { BLOCK, Guests, Loudness, Segmenter, callName, closeness, defaultTitle, ease, glue, isCalled, isJa, isReply, isSmallFix, makeTitle, phrases, pickEmoji, plainPosts, postMark, rapWords, readXArchive, readXText, rms, showFix, to16k } from "./lib.js?v=9";
+import { COLORS, AVOID } from "./data.js?v=10";
+import { T, english, setUi, tx } from "./i18n.js?v=10";
+import { SERVICES, goodUser, readAccount, readSns } from "./sns.js?v=10";
+import { BLOCK, Guests, Loudness, Segmenter, callName, closeness, defaultTitle, ease, glue, isCalled, isJa, isReply, isSmallFix, makeTitle, phrases, pickEmoji, plainPosts, postMark, rapWords, readXArchive, readXText, rms, showFix, to16k } from "./lib.js?v=10";
 
-const VERSION = 9;
+const VERSION = 10;
 const ENROLL_SEC = 6, ENROLL_LIMIT = 40, JOIN_PAUSE = 1.2, JOIN_EVERY = 20, JOINS_IN_A_ROW = 3, RAP_VERSION = 2;
 const MINE = 0, BLUE = 1, WHITE = 6;
 const VOICES = { get f() { return T`女性`; }, get f2() { return T`女性・低め`; }, get m() { return T`男性`; }, get m2() { return T`男性・高め`; } };
@@ -168,9 +168,9 @@ class Helper {
   ask(job, data = {}, move = []) { this.start(); return new Promise((ok, ng) => { this.wait.set(++this.n, [ok, ng]); const q = [{ id: this.n, job, ...data }, move]; if (this.queue) this.queue.push(q); else this.w.postMessage(...q); }); }
   stop() { this.w?.terminate(); this.w = null; for (const p of this.wait.values()) p[1](new Error(T`止めました`)); this.wait.clear(); }
 }
-const engine = new Helper("./engine.js?v=9", (p) => { S.progress = p.progress; if (p.net) S.fetching = true; refresh(); prepareBar(); });
+const engine = new Helper("./engine.js?v=10", (p) => { S.progress = p.progress; if (p.net) S.fetching = true; refresh(); prepareBar(); });
 let loadNews = "";                                   // 声の部品を受け取っている間のお知らせ。済んだら消す
-const voicer = new Helper("./voice.js?v=9", (p) => { if (p.progress < 1) say(loadNews = T`声の部品を受け取っています… ${Math.round(p.progress * 100)}%（はじめの1回だけ）`, [], 60); else if (S.news[0] === loadNews) quiet(); });
+const voicer = new Helper("./voice.js?v=10", (p) => { if (p.progress < 1) say(loadNews = T`声の部品を受け取っています… ${Math.round(p.progress * 100)}%（はじめの1回だけ）`, [], 60); else if (S.news[0] === loadNews) quiet(); });
 
 /** いまの状態 */
 const S = { mode: "check", progress: 0, fetching: false, recording: null, mic: null, pending: 0, levels: [0, 0, 0, 0, 0], silentSince: null, hearing: false,
@@ -448,7 +448,7 @@ async function openMic(onblock, onend) {
   const mic = { rate: 0, last: now(), close() { if (closed) return; closed = true; if (node) node.port.onmessage = null; from?.disconnect(); stream.getTracks().forEach((t) => { t.onended = null; t.stop(); }); session("playback"); } };
   const connect = async () => {
     const c = await openAudio();
-    if (!withMic.has(c)) { await c.audioWorklet.addModule("./mic.js?v=9"); withMic.add(c); }
+    if (!withMic.has(c)) { await c.audioWorklet.addModule("./mic.js?v=10"); withMic.add(c); }
     mic.rate = c.sampleRate;
     from = c.createMediaStreamSource(stream); node = new AudioWorkletNode(c, "mic", { numberOfOutputs: 0 });
     node.port.onmessage = ({ data }) => { mic.last = now(); came = true; onblock(data, mic.rate); };
@@ -648,7 +648,7 @@ const AI = {
 // ───────────── 言葉（日本語・英語） ─────────────
 function chooseLang() {
   const one = (k, name, text) => el(`button.mode.lang${config.ui === k ? ".on" : ""}`, { onclick: () => setLang(k), "aria-pressed": config.ui === k }, el("b", {}, name), el("span", {}, text));
-  sheet(el("h2", {}, "言葉 / Language"), one("ja", "日本語", "画面も、聞き取りも日本語にします"), one("en", "English", "Screen and listening in English"), el("div.row.end", {}, btn("閉じる", closeSheet, "plain")));
+  sheet(el("h2", {}, "言葉 / Language"), one("ja", "日本語", "画面も、聞き取りも日本語にします"), one("en", "English", "Screen and listening in English"), el("div.row.end", {}, btn(T`閉じる`, closeSheet, "plain")));
 }
 
 function setLang(k) {

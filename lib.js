@@ -1,6 +1,6 @@
 // ポチたま会話 — 言葉の処理（絵文字・題名・X の文章の読み取り・歌詞）と、発言の区切り
-import { ADS, AVOID_EN, DULL, DULL_EN, EMOJI, EMOJI_EN, FEEL, FIGHT, FIGHT_EN, GRAVE, KINDS, THINGS } from "./data.js?v=9";
-import { T, english } from "./i18n.js?v=9";
+import { ADS, AVOID_EN, DULL, DULL_EN, EMOJI, EMOJI_EN, FEEL, FIGHT, FIGHT_EN, GRAVE, KINDS, THINGS } from "./data.js?v=10";
+import { T, english } from "./i18n.js?v=10";
 
 const nfkc = (s) => s.normalize("NFKC");
 const uniq = (a) => [...new Set(a)];

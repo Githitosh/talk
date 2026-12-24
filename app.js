@@ -1,9 +1,9 @@
 // ポチたま会話 — 画面と、全体の流れ
 // 声・文字・写真は、この端末のブラウザの中だけに残る。外へ送る処理はない（送るのは、利用者が「送る」を押したときだけ）。
-import { COLORS, LANGS, AVOID } from "./data.js?v=6";
-import { BLOCK, DEFAULT_TITLE, Loudness, Segmenter, callName, commonWords, glue, isCalled, isReply, isSmallFix, japanese, makeTitle, pickEmoji, plainPosts, postMark, rapWords, readXArchive, readXText, rms, showFix, spoken, to16k } from "./lib.js?v=6";
+import { COLORS, LANGS, AVOID } from "./data.js?v=7";
+import { BLOCK, DEFAULT_TITLE, Guests, Loudness, Segmenter, callName, commonWords, glue, isCalled, isReply, isSmallFix, japanese, makeTitle, pickEmoji, plainPosts, postMark, rapWords, readXArchive, readXText, rms, showFix, spoken, to16k } from "./lib.js?v=7";
 
-const VERSION = 6;
+const VERSION = 7;
 const HINT = "Grok、喫茶店、コーヒー、ケーキ、散歩、映画。";      // よく話す言葉。書いておくと正しく変換されやすい
 const ENROLL_SEC = 6, ENROLL_LIMIT = 40, JOIN_PAUSE = 2, JOIN_EVERY = 45, TOPICS_IN_A_ROW = 3, RAP_VERSION = 2;
 const MINE = 0, BLUE = 1, WHITE = 6;
@@ -114,6 +114,10 @@ const clock = (ms, sec = true) => { const t = new Date(ms); return `${two(t.getH
 const whenOf = (t) => { const ms = t.messages[0]?.time ?? Date.now(); return `${day(ms)} ${clock(ms, false)}`; };
 const sounds = new WeakMap(), withSound = [];        // 聞き直し用の音。端末には残さない
 const gone = new WeakSet();
+const guestBook = new WeakMap();                     // フリーモードで聞いた、登録していない人の声
+const guestsOf = (t) => { if (!guestBook.has(t)) guestBook.set(t, new Guests(t.guests ?? [])); return guestBook.get(t); };
+const guestColor = (id) => [3, 5, 2, 4, 1][(id.charCodeAt(0) - 65 + (+id.slice(1) || 0)) % 5];
+const TALKING = 1.4 * 16000;                         // これより短い発言は、返事かもしれないとみて聞き取る
 
 function saveTalk(t) {
   if (gone.has(t) || !liveOf(t).length) return;
@@ -142,8 +146,8 @@ class Helper {
   ask(job, data = {}, move = []) { this.start(); return new Promise((ok, ng) => { this.wait.set(++this.n, [ok, ng]); const q = [{ id: this.n, job, ...data }, move]; if (this.queue) this.queue.push(q); else this.w.postMessage(...q); }); }
   stop() { this.w?.terminate(); this.w = null; for (const p of this.wait.values()) p[1](new Error("止めました")); this.wait.clear(); }
 }
-const engine = new Helper("./engine.js?v=6", (p) => { S.progress = p.progress; if (p.net) S.fetching = true; refresh(); prepareBar(); });
-const voicer = new Helper("./voice.js?v=6", (p) => { if (p.progress < 1) say(`声の部品を受け取っています… ${Math.round(p.progress * 100)}%（はじめの1回だけ）`, [], 60); });
+const engine = new Helper("./engine.js?v=7", (p) => { S.progress = p.progress; if (p.net) S.fetching = true; refresh(); prepareBar(); });
+const voicer = new Helper("./voice.js?v=7", (p) => { if (p.progress < 1) say(`声の部品を受け取っています… ${Math.round(p.progress * 100)}%（はじめの1回だけ）`, [], 60); });
 
 /** いまの状態 */
 const S = { mode: "check", progress: 0, fetching: false, recording: null, mic: null, pending: 0, waitingTr: 0, levels: [0, 0, 0, 0, 0], silentSince: null, hearing: false,
@@ -194,12 +198,12 @@ function status() {
   if (now() < S.news[2]) return S.news;
   if (S.recording) {
     if (S.silentSince && now() - S.silentSince > 3) return ["マイクの音がまったく入っていません。マイクの使用許可と、ミュートを確かめてください。", []];
-    return ["録音中" + (S.pending ? `　文字にしています（残り ${S.pending}）` : S.waitingTr ? `　翻訳しています（残り ${S.waitingTr}）` : ""), []];
+    return [(S.recording.free ? "録音中（フリー）" : "録音中（★お気に入り）") + (S.pending ? `　文字にしています（残り ${S.pending}）` : S.waitingTr ? `　翻訳しています（残り ${S.waitingTr}）` : ""), []];
   }
   if (S.mode === "loading") return [`準備しています… ${Math.round(S.progress * 100)}%`, []];
   if (S.pending) return [`文字にしています（残り ${S.pending}）`, []];
   if (canRap()) return ["", [["ラップ解説", startRap]]];
-  if (S.mode === "ready") return [enrolled() ? "「録音」を押すと、会話の記録が始まります。" : "はじめに「設定」で、話す人の声を登録してください。", []];
+  if (S.mode === "ready") return ["「録音」を押すと、会話の記録が始まります。", []];
   return ["", []];
 }
 
@@ -223,7 +227,14 @@ function drawPets() {
   dock.pets.hidden = page.kind !== "talk";
   if (dock.pets.hidden) return;
   const list = Object.entries(voices).filter(([, v]) => v.pet).sort(([, a], [, b]) => (b.house ? 1 : 0) - (a.house ? 1 : 0));
-  dock.pets.replaceChildren(...list.map(([name, v]) => el("button.petb", { "aria-pressed": !!v.join, onclick: () => togglePet(name) }, `${PETS[v.pet][1]} ${name}${v.join ? "が参加中" : ""}`)));
+  const t = page.talk;
+  dock.pets.replaceChildren(el("button.petb.freeb", { "aria-pressed": !!t.free, onclick: () => toggleFree(t) }, `🎙 フリー${t.free ? "中" : ""}`), ...list.map(([name, v]) => el("button.petb", { "aria-pressed": !!v.join, onclick: () => togglePet(name) }, `${PETS[v.pet][1]} ${name}${v.join ? " ✓" : ""}`)));
+}
+/** フリーモード（登録に関係なく、聞こえた会話を全部残す）と、★お気に入りだけを残すモードを切り替える */
+function toggleFree(t) {
+  t.free = !t.free; config.free = t.free; saveConfig(); saveTalk(t); drawPets();
+  if (t.free) { engine.ask("tagger").catch(() => {}); say("フリーモードにしました。聞こえた会話を、全部文字にします。", [], 6); }
+  else say(enrolled() ? "★お気に入りの声だけを、文字にします。" : "★お気に入りの声だけを残すモードです。まだ登録がありません。発言を長押しすると登録できます。", [], 8);
 }
 function togglePet(name) {
   const v = voices[name];
@@ -286,7 +297,8 @@ function draw() {
   refresh();
 }
 const color = (n) => COLORS[n] ?? COLORS[BLUE];
-function face(name, key, n, pet = key === name ? voices[name]?.pet : "") {
+function face(name, key, n, pet = key === name ? voices[name]?.pet : "", guest = "") {
+  if (guest && !pet) return el("span.face.guest", { style: `color:${color(n)[1]}` }, el("span", {}, guest));
   const e = el("span.face", { style: faces[key] ? `background-image:url(${faces[key]})` : `background-color:${color(n)[1]}` });
   if (!faces[key]) e.append(el("span", pet ? { style: "font-size:.56em" } : {}, pet ? PETS[pet][1] : [...callName(name)][0]?.toUpperCase() ?? "?"));
   return e;
@@ -314,8 +326,8 @@ function prepareBar() { const b = $("bar"); if (b) b.style.width = `${S.progress
 function talkCard(t) {
   const likes = t.messages.filter((m) => m.liked).length, who = [...new Map(t.messages.filter((m) => m.kind !== "topic").map((m) => [m.name, m])).values()].slice(0, 4);
   return el("button.talk", { onclick: () => go({ kind: "talk", talk: t }) },
-    el("div", {}, el("h2", {}, heading(t)), el("span.small", {}, t === S.recording ? "録音中　" : "", `${whenOf(t).replace(`${new Date().getFullYear()}年`, "")}　${t.messages.length}件`), likes ? el("span.hearts", {}, `♥ ${likes}`) : null),
-    el("div.faces", {}, who.map((m) => face(m.name, m.name, m.color, m.pet))));
+    el("div", {}, el("h2", {}, heading(t)), el("span.small", {}, t === S.recording ? "録音中　" : "", `${whenOf(t).replace(`${new Date().getFullYear()}年`, "")}　${t.messages.length}件${t.free ? "　🎙フリー" : ""}`), likes ? el("span.hearts", {}, `♥ ${likes}`) : null),
+    el("div.faces", {}, who.map((m) => face(m.name, m.name, m.color, m.pet, m.guest))));
 }
 
 // ───────────── 会話の画面 ─────────────
@@ -334,7 +346,7 @@ function drawTalk() {
   const list = [];
   let d = "";
   for (const m of t.messages) { const now = day(m.time); if (now !== d) list.push(el("div.day", {}, (d = now))); list.push(row(t, m)); }
-  $("main").replaceChildren(...(list.length ? list : [el("div.empty", {}, el("p", {}, "話した言葉が、ここに並びます"), el("p.small", {}, "1回タッチで間違い直し、2回タッチでいいね"))]));
+  $("main").replaceChildren(...(list.length ? list : [el("div.empty", {}, el("p", {}, "話した言葉が、ここに並びます"), el("p.small", {}, "1回タッチで間違い直し、2回でいいね", el("br"), "長押しで、その声を★お気に入りに登録"))]));
   atEnd = true; stick();
 }
 const drawHead = (t) => { if (page.kind === "talk" && page.talk === t) $("head").querySelector("h1").textContent = heading(t); else if (page.kind === "home") drawHome(); };
@@ -349,26 +361,35 @@ function removeTalk(t) {
 
 const footOf = (m) => (m.kind === "topic" ? `X の投稿　${m.posted ?? ""}` : m.kind === "animal" ? (m.house ? "アプリの声" : "登録した声") : "");
 const faceKey = (m) => (m.kind === "topic" ? `@${m.user}` : m.name);
-const whoOf = (m) => (m.kind === "topic" ? `${m.name}  @${m.user}` : m.name + (m.sure ? "" : "（推定）"));
+/** ★はお気に入り（登録した声）、付いていないのはフリーモードで聞いた声 */
+const whoOf = (m) => (m.kind === "topic" ? `${m.name}  @${m.user}` : m.guest || m.house ? m.name : `★ ${m.name}${m.sure ? "" : "（推定）"}`);
 function row(t, m) {
   const c = color(m.color), mine = m.color === MINE && !m.kind, emo = isPet(m) ? PETS[m.pet][1] : m.kind ? "" : pickEmoji(japanese(m));
-  const bub = el("div.bub", { style: `background:${c[0]}; --c:${c[1]}`, tabIndex: 0, role: "button" }, el("p", { lang: m.lang }, m.text));
+  const bub = el("div.bub", { style: `background:${m.guest ? "#fff" : c[0]}; --c:${c[1]}`, tabIndex: 0, role: "button" }, el("p", { lang: m.lang }, m.text));
   if (m.tr) bub.append(el("p.tr", { lang: m.trLang, style: `color:${c[2]}; border-color:${c[1]}55` }, m.tr));
   if (footOf(m)) bub.append(el("p.foot", {}, footOf(m)));
   if (m.liked) bub.append(el("span.like", {}, heartSvg()));
-  let timer = 0;
+  let timer = 0, hold = 0, held = false, from = [0, 0];
+  const long = () => { held = true; clearTimeout(timer); timer = 0; favorite(t, m); };      // 長押しなら、お気に入りに登録
+  bub.onpointerdown = (e) => { held = false; from = [e.clientX, e.clientY]; clearTimeout(hold); if (!e.button) hold = setTimeout(long, 550); };
+  bub.onpointermove = (e) => { if (Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 10) clearTimeout(hold); };
+  bub.onpointerup = bub.onpointercancel = bub.onpointerleave = () => clearTimeout(hold);
+  bub.oncontextmenu = (e) => { e.preventDefault(); clearTimeout(hold); if (!held) long(); };
   bub.onclick = () => {                              // 1回なら間違い直し、続けて2回ならいいね
+    if (held) { held = false; return; }
     if (S.rapping) return;
     if (timer) { clearTimeout(timer); timer = 0; like(t, m); return; }
     timer = setTimeout(() => { timer = 0; fix(t, m); }, 300);
   };
   bub.onkeydown = (e) => { if (e.key === "Enter") fix(t, m); else if (e.key === " ") { e.preventDefault(); like(t, m); } };
-  const e = el(`div.m${mine ? ".mine" : ""}`, {}, mine ? "" : face(m.name, faceKey(m), m.color, m.pet),
+  const e = el(`div.m${mine ? ".mine" : ""}${m.guest ? ".free" : ""}`, {}, mine ? "" : face(m.name, faceKey(m), m.color, m.pet, m.guest),
     el("div.who", {}, el("b", { style: `color:${c[2]}` }, whoOf(m)), clock(m.time)),
     el("div.line", {}, bub, emo ? el("span.emo", {}, emo) : ""));
   rows.set(m, e);
   return e;
 }
+/** 名前や色がまとめて変わったときに、見ている場所を保って描き直す */
+function redraw(t) { const m = $("main"), top = m.scrollTop, end = atEnd; drawTalk(); if (!end) { atEnd = false; m.scrollTop = top; } }
 function changed(t, m, pop = false) {
   const old = rows.get(m);
   if (page.kind !== "talk" || page.talk !== t || !old) return;
@@ -405,7 +426,7 @@ async function openMic(onblock, onend) {
   const mic = { rate: 0, last: now(), close() { if (closed) return; closed = true; if (node) node.port.onmessage = null; from?.disconnect(); stream.getTracks().forEach((t) => { t.onended = null; t.stop(); }); session("playback"); } };
   const connect = async () => {
     const c = await openAudio();
-    if (!withMic.has(c)) { await c.audioWorklet.addModule("./mic.js?v=6"); withMic.add(c); }
+    if (!withMic.has(c)) { await c.audioWorklet.addModule("./mic.js?v=7"); withMic.add(c); }
     mic.rate = c.sampleRate;
     from = c.createMediaStreamSource(stream); node = new AudioWorkletNode(c, "mic", { numberOfOutputs: 0 });
     node.port.onmessage = ({ data }) => { mic.last = now(); came = true; onblock(data, mic.rate); };
@@ -432,16 +453,28 @@ let awake = null;
 const stayAwake = async () => { try { if (S.recording && document.visibilityState === "visible") awake = await navigator.wakeLock?.request("screen"); } catch { /* 省電力のときは断られる */ } };
 document.addEventListener("visibilitychange", stayAwake);
 
-async function startRecording() {
+/** 録音のはじめに、フリーモードか、★お気に入りの声だけかを選ぶ */
+function chooseMode() {
+  const people = Object.entries(voices).filter(([, v]) => !v.house).map(([n]) => n);
+  const card = (title, text, onclick, kind = "") => el(`button.mode${kind}`, { onclick }, el("b", {}, title), el("span", {}, text));
+  sheet(el("h2", {}, "どちらで録音しますか？"),
+    card("🎙 フリーモード", "登録はいりません。聞こえた会話を、全部文字にします。", () => { closeSheet(); startRecording(true); }, ".free"),
+    card("★ お気に入り", people.length ? `登録した声だけを文字にします（${people.slice(0, 3).join("、")}${people.length > 3 ? ` ほか${people.length - 3}` : ""}）。` : "登録した声だけを文字にします。まだ登録がないので、先に登録します。", () => { closeSheet(); if (people.length) startRecording(false); else { go({ kind: "settings" }); addVoice(); } }),
+    el("div.row.end", {}, btn("やめる", closeSheet, "plain")));
+}
+async function startRecording(free = null) {
   if (S.recording || S.rapping) return;
   if (S.mode !== "ready") { if (page.kind !== "home") go({ kind: "home" }); say(S.mode === "need" ? "先に「準備する」を押してください。" : "準備が終わるまでお待ちください。"); return; }
-  if (!enrolled()) { tell("話す人の声を登録しましょう", "登録した声だけを記録します。ボタンを押して6秒ほど話すと、登録できます。", [["あとで", "plain", null], ["登録する", "", () => { go({ kind: "settings" }); addVoice(); }]]); return; }
   const seg = {}, talk = page.kind === "talk" ? page.talk : newTalk();
+  if (free === null) { if (!talk.messages.length) { chooseMode(); return; } free = !!talk.free; }      // 続きの録音は、前と同じモードで
+  if (!free && !enrolled()) { chooseMode(); return; }
+  talk.free = free; config.free = free; saveConfig();
+  if (free) engine.ask("tagger").catch(() => {});
   dock.rec.disabled = true;
   try {
     const mic = await openMic((block, rate) => {
       if (S.recording !== talk) return;              // 始まる前と、止めたあとの音は使わない
-      seg.s ??= new Segmenter(rate, { min: petKinds().length ? 0.12 : 0.18 });
+      seg.s ??= new Segmenter(rate, { min: 0.12 });
       const level = rms(block);
       S.levels = [...S.levels.slice(1), level];
       S.silentSince = level > 0 ? null : (S.silentSince ?? now());
@@ -472,47 +505,77 @@ function stopRecording() {
   quiet(); titleWhenDone();
 }
 
-/** 1つの発言を話者ごとに分け、文字にして載せる */
+/** 1つの発言を話し手ごとに分け、文字にして載せる */
 let line = Promise.resolve();
 const petKinds = () => [...new Set(Object.values(voices).flatMap((v) => (v.pet && !v.house ? v.pet : [])))];
 function recognize(talk, { audio, start, voiced }) {
+  const free = !!talk.free;
   S.pending++;
   line = line.then(async () => {
     try {
-      const people = Object.fromEntries(Object.entries(voices).filter(([, v]) => !v.pet).map(([n, v]) => [n, v.vec])), kinds = petKinds(), rest = [];
-      const zones = kinds.length ? await engine.ask("cries", { audio, kinds, people }) : [];
+      const people = Object.fromEntries(Object.entries(voices).filter(([, v]) => !v.pet).map(([n, v]) => [n, v.vec])), kinds = free ? ["dog", "cat", "bird", ...petKinds().filter((k) => k === "other")] : petKinds(), rest = [];
+      const zones = kinds.length ? await engine.ask("cries", { audio, kinds, people }).catch(() => []) : [];
       let from = 0;
       for (const z of [...zones, { a: audio.length }]) { if (z.a - from > (zones.length ? 6400 : 0)) rest.push([from, z.a]); from = z.b; }
-      for (const z of zones) {                       // 同じ種類の動物が何匹もいるときは、声の近いほうにする
-        const near = Object.entries(voices).filter(([, v]) => v.pet === z.kind && !v.house).map(([n, v]) => [n, v, v.vec.reduce((s, e, i) => s + e * z.vec[i], 0)]).sort((p, q) => q[2] - p[2])[0];
-        if (near && !gone.has(talk)) addMessage(talk, { name: near[0], text: z.text, time: start + z.a / 16, color: near[1].color, sure: true, lang: "ja", tr: "", trLang: "", liked: false, before: "", kind: "cry", pet: z.kind });
+      for (const z of zones) if (!gone.has(talk)) addCry(talk, z, start, audio.slice(z.a, z.b));
+      for (const [f, t] of rest) {
+        const part = audio.slice(f, t);
+        for (const q of free ? await listenFree(talk, part, people) : await engine.ask("split", { audio: part, people })) {
+          const a = q.a + f, b = q.b + f, clip = audio.slice(a, b), short = clip.length < TALKING, lang = await whichLang(talk, q.name, clip);
+          let text = await engine.ask("write", { audio: clip, lang, prompt: lang === "ja" ? hint(short) : "" });
+          if (/^(笑|w+|ｗ+)$/.test(text)) text = "（笑）";
+          // とても短い音は、「はい」「うん」のような返事のときだけ残す（物音を発言にしない）
+          if (!text || gone.has(talk) || (voiced < 0.2 && !(isReply(text) && (free || (await engine.ask("hum", { audio: clip })) > 0.045)))) continue;
+          addMessage(talk, { name: q.name, text, time: start + a / 16, color: q.guest ? guestColor(q.guest) : voices[q.name]?.color ?? BLUE, sure: q.sure, lang, tr: "", trLang: "", liked: false, before: "", ...(q.guest ? { guest: q.guest } : {}) }, clip);
+        }
       }
-      if (voiced >= 0.18) for (const [f, t] of rest) for (const { a: a0, b: b0, name, sure } of await engine.ask("split", { audio: audio.slice(f, t), people })) {
-        const a = a0 + f, b = b0 + f, clip = audio.slice(a, b), lang = await whichLang(talk, name, clip);
-        const text = await engine.ask("write", { audio: clip, lang, prompt: lang === "ja" ? hint() : "" });
-        if (text && !gone.has(talk)) addMessage(talk, { name, text, time: start + (a / 16), color: voices[name]?.color ?? BLUE, sure, lang, tr: "", trLang: "", liked: false, before: "" }, clip);
-      }
+      if (free) joinGuests(talk);
     } catch (e) { say(`文字にできなかった発言があります（${e.message}）`); }
     S.pending--;
     titleWhenDone(); refresh();
   });
 }
-const hint = () => { const names = [...xPeople.map((p) => callName(p.name)), ...Object.entries(voices).filter(([, v]) => !v.house || v.join).map(([n]) => n)].filter((n) => n !== "わたし"); return HINT + (names.length ? names.join("、") + "。" : ""); };
+/** フリーモード: 人の声らしければ、話し手ごとに分ける。登録していない人は「Aさん」「Bさん」と呼び分ける */
+async function listenFree(talk, audio, people) {
+  const g = await engine.ask("talking", { audio });
+  if (audio.length < 1.5 * 16000 ? g.voice < 0.05 && g.hum < 0.045 : g.voice < 0.15 && !(g.hum > 0.3 && g.voice + g.other === 0)) return [];
+  const book = guestsOf(talk), parts = await engine.ask("splitFree", { audio, people, guests: book.vecs() }), ids = book.place(parts);
+  return parts.map((q, i) => (ids[i][0] === "@" ? { ...q, name: ids[i].slice(1) } : { ...q, name: `${ids[i]}さん`, guest: ids[i], sure: true }));
+}
+/** 聞くうちに同じ人だと分かった声をまとめ、声の特徴を会話と一緒に残す */
+function joinGuests(talk) {
+  const book = guestsOf(talk), to = book.merge();
+  talk.guests = book.list.map((g) => ({ id: g.id, n: Math.round(g.n * 10) / 10, sum: g.sum.map((v) => Math.round(v * 1e4) / 1e4) }));
+  let hit = false;
+  for (const m of talk.messages) if (m.guest && !m.pet && to[m.guest]) { m.guest = to[m.guest]; m.name = `${m.guest}さん`; m.color = guestColor(m.guest); hit = true; }
+  saveTalk(talk);
+  if (hit && page.kind === "talk" && page.talk === talk) redraw(talk);
+}
+/** その場で鳴いた声。登録した動物なら、声の近いほうの名前にする */
+function addCry(talk, z, start, clip) {
+  const near = Object.entries(voices).filter(([, v]) => v.pet === z.kind && !v.house).map(([n, v]) => [n, v, v.vec.reduce((s, e, i) => s + e * z.vec[i], 0)]).sort((p, q) => q[2] - p[2])[0];
+  if (!near && !talk.free) return;
+  addMessage(talk, { name: near?.[0] ?? PETS[z.kind][0], text: z.text, time: start + z.a / 16, color: near?.[1].color ?? { dog: 2, cat: 4, bird: 5 }[z.kind] ?? 3, sure: true, lang: "ja", tr: "", trLang: "", liked: false, before: "", kind: "cry", pet: z.kind, ...(near ? {} : { guest: z.kind }) }, clip);
+}
+const hint = (short = false) => { const names = [...xPeople.map((p) => callName(p.name)), ...Object.entries(voices).filter(([, v]) => !v.house || v.join).map(([n]) => n)].filter((n) => n !== "わたし"); return HINT + (names.length ? names.join("、") + "。" : "") + (short ? "はい。うん。いいえ。ううん。ええ。違う。へえ。" : ""); };
 /** 日本語か、翻訳の相手の言葉か。同じ人がこれまで話した言葉を、少しだけ優先する */
 async function whichLang(talk, name, audio) {
   if (!talk.lang) return "ja";
   const said = talk.messages.filter((m) => m.name === name).slice(-10).map((m) => m.lang);
   return engine.ask("which", { audio, langs: Object.fromEntries(["ja", talk.lang].map((k) => [k, 1 + said.filter((l) => l === k).length])) });
 }
+function keepSound(m, clip) {
+  sounds.set(m, Int16Array.from(clip, (v) => Math.max(-1, Math.min(1, v)) * 32767));
+  withSound.push(m);
+  while (withSound.length > 400) sounds.delete(withSound.shift());
+}
 function addMessage(talk, m, clip) {
   if (!talks.includes(talk)) talks.push(talk);
   S.lastTalk = now();
   talk.messages.push(m);
+  if (clip) keepSound(m, clip);
   if (m.kind) { saveTalk(talk); added(talk, m); return; }
   S.topicsInARow = 0; S.unanswered = [...S.unanswered, m].slice(-4); S.petHeard = [...S.petHeard, { m, at: now() }].slice(-4);
-  sounds.set(m, Int16Array.from(clip, (v) => Math.max(-1, Math.min(1, v)) * 32767));
-  withSound.push(m);
-  while (withSound.length > 400) sounds.delete(withSound.shift());
   saveTalk(talk); added(talk, m); translate(talk, m);
 }
 
@@ -613,6 +676,30 @@ async function titleWhenDone() {
   const said = saidOf(t);
   if (t.by === "me" || said.length < 3 || AI.state !== "ready") return;
   try { const v = await AI.title(said.map((m) => japanese(m) || m.text)); if (v && v.length <= 30 && t.by !== "me") { t.title = v; t.by = "ai"; saveTalk(t); drawHead(t); } } catch { /* 言葉から付けた題名のまま */ }
+}
+
+// ───────────── 長押しで、★お気に入りに登録 ─────────────
+function favorite(t, m) {
+  if (S.rapping || m.kind === "topic" || m.kind === "animal") return;
+  if (!m.guest) { say(`「${m.name}」は、★お気に入りに登録してあります。`, [], 6); return; }
+  const clip = sounds.get(m), mine = Object.values(voices).some((v) => v.color === MINE);
+  if (m.kind === "cry") {                            // フリーモードで鳴いた、本物の動物
+    if (!clip) { tell("登録できません", "鳴き声の音が残っていません。録音したすぐあとの会話から登録できます。"); return; }
+    const raw = Float32Array.from(clip, (v) => v / 32767);
+    engine.ask("cry", { audio: raw, kind: m.pet }).then((r) => nameVoice({ pet: m.pet, vec: r.vec, cries: [{ rate: 16000, pcm: keepCry(raw, 16000), text: m.text }], on: true, talk: t, guest: m.guest, was: m.name }), (e) => say(`登録できませんでした（${e.message}）`));
+    return;
+  }
+  const g = guestsOf(t).list.find((v) => v.id === m.guest);
+  if (!g) { tell("登録できません", "声の特徴が残っていません。この端末で録音した会話から登録できます。"); return; }
+  nameVoice({ vec: guestsOf(t).vec(m.guest), on: !mine, talk: t, guest: m.guest, was: m.name, short: g.n < 4, clip });
+}
+/** フリーモードの「Aさん」の発言を、登録した名前に変える */
+function adopt(t, id, name) {
+  const v = voices[name], book = guestsOf(t);
+  book.list = book.list.filter((g) => g.id !== id); t.guests = book.list;
+  for (const m of t.messages) if (m.guest === id) { m.name = name; m.color = v.color; m.sure = true; delete m.guest; }
+  saveTalk(t);
+  if (page.kind === "talk" && page.talk === t) { redraw(t); drawPets(); }
 }
 
 // ───────────── 発言を直す・いいね ─────────────
@@ -859,11 +946,12 @@ async function picture(t, messages) {
     g.fillStyle = c[2]; g.fillText(who, nx, it.nameY); g.fillStyle = "#667080"; g.fillText(time, nx + nw + 8, it.nameY);
     if (!mine) {
       const im = photos.get(faceKey(m));
-      g.save(); g.beginPath(); g.arc(39, it.y + 13, 23, 0, 7); g.fillStyle = c[1]; g.fill(); g.clip();
-      if (im) g.drawImage(im, 16, it.y - 10, 46, 46); else { g.fillStyle = "#fff"; font(m.pet ? 26 : 20); g.textAlign = "center"; g.fillText(m.pet ? PETS[m.pet][1] : [...callName(m.name)][0]?.toUpperCase() ?? "?", 39, it.y + 14); g.textAlign = "left"; }
+      g.save(); g.beginPath(); g.arc(39, it.y + 13, 23, 0, 7); g.fillStyle = m.guest && !m.pet ? "#fff" : c[1]; g.fill(); g.clip(); if (m.guest && !m.pet) { g.strokeStyle = c[1]; g.lineWidth = 5; g.stroke(); }
+      if (im) g.drawImage(im, 16, it.y - 10, 46, 46); else { g.fillStyle = m.guest ? c[1] : "#fff"; font(m.pet ? 26 : 20); g.textAlign = "center"; g.fillText(m.pet ? PETS[m.pet][1] : m.guest ? m.guest : [...callName(m.name)][0]?.toUpperCase() ?? "?", 39, it.y + 14); g.textAlign = "left"; }
       g.restore();
     }
-    g.fillStyle = c[0]; g.beginPath(); g.roundRect(x, it.y, w, it.h, mine ? [20, 5, 20, 20] : [5, 20, 20, 20]); g.fill();
+    g.fillStyle = m.guest ? "#fff" : c[0]; g.beginPath(); g.roundRect(x, it.y, w, it.h, mine ? [20, 5, 20, 20] : [5, 20, 20, 20]); g.fill();
+    if (m.guest) { g.save(); g.clip(); g.strokeStyle = c[1]; g.lineWidth = 4; g.stroke(); g.restore(); }
     let ty = it.y + 11 + 17.5;
     g.fillStyle = "#161b24"; font(fs); for (const s of it.text) { g.fillText(s, x + 17, ty); ty += 35; }
     if (it.tr.length) { g.strokeStyle = c[1] + "55"; g.lineWidth = 2; g.beginPath(); g.moveTo(x + 17, ty - 11); g.lineTo(x + w - 17, ty - 11); g.stroke(); ty += 10; g.fillStyle = c[2]; font(21); for (const s of it.tr) { g.fillText(s, x + 17, ty); ty += 31; } }
@@ -906,7 +994,7 @@ function drawSettings() {
   const wait = [[15, "15秒"], [30, "30秒"], [60, "1分"], [180, "3分"]];
   const set = (...k) => el("section.set", {}, ...k);
   const box = [
-    set(el("h2", {}, "声のお気に入り"), el("p.small", { id: "note" }, note || "「追加」から、すぐ録音して登録できます。犬や猫の声も登録できます。登録した声だけが記録されます。"),
+    set(el("h2", {}, "★ お気に入り"), el("p.small", { id: "note" }, note || "「追加」から、すぐ録音して登録できます。犬や猫の声も登録できます。フリーモードの会話では、発言を長押ししても登録できます。"),
       el("div.people", {}, Object.entries(voices).sort(([, a], [, b]) => (a.house ? 1 : 0) - (b.house ? 1 : 0)).map(([n, v]) => person(n, n, v.color, v.pet ? `${PETS[v.pet][0]}${v.join ? "・参加" : ""}` : v.color === MINE ? "自分" : "", () => (v.pet ? editPet(n) : editPerson(n)))), plus(() => addVoice()), el("button.person", { onclick: () => addVoice("dog") }, el("span.face.add", {}, el("span", { style: "font-size:.5em; margin:0" }, "🐾")), el("b", {}, "動物")))),
     set(el("h2", {}, "会話に入る X の人"), el("p.small", {}, "その場にいなくても、投稿の内容を声に出して会話に入ります。話に合う投稿があるとき、名前を呼ばれたとき、会話が止まったときに話します。"),
       el("div.people", {}, xPeople.map((p) => person(p.name, `@${p.user}`, WHITE, `投稿 ${p.posts.length}件`, () => editX(p))), plus(() => addX())),
@@ -951,7 +1039,7 @@ function addVoice(pet = "") {
   if (S.recording) { say("録音を止めてから登録してください。"); return; }
   if (S.mode !== "ready") { tell("先に準備をしてください", "一覧の画面の「準備する」を押すと、声を登録できるようになります。", [["OK", "", () => go({ kind: "home" })]]); return; }
   const pick = (k, text) => el(`button.pick${pet === k || (k === "dog" && text === "🐾 動物" && pet) ? ".on" : ""}`, { onclick: () => addVoice(k) }, text);
-  sheet(el("h2", {}, "だれの声を登録しますか？"), el("div.picks", {}, pick("", "🙂 人"), pick("dog", "🐾 動物")),
+  sheet(el("h2", {}, "★ だれの声をお気に入りにしますか？"), el("div.picks", {}, pick("", "🙂 人"), pick("dog", "🐾 動物")),
     pet && el("div.picks.sub", {}, Object.entries(PETS).map(([k, [name, mark]]) => pick(k, `${mark} ${k === "other" ? "ほか" : name}`))),
     el("p.small", { style: "margin:12px 0" }, pet ? "押すと、すぐ録音が始まります。鳴くと自動で拾います。撮ってある動画からも選べます。名前は、そのあとで入れます。" : `押すと、すぐ録音が始まります。${ENROLL_SEC}秒ほど話してください。名前は、そのあとで入れます。`),
     el("button.b.wide", { onclick: () => (pet ? enrollPet({ pet }) : enroll({})) }, "声を登録"),
@@ -1011,12 +1099,19 @@ function nameVoice(d) {
     saveVoices(); navigator.storage?.persist?.().catch(() => {});
     if (d.pet) engine.ask("tagger").catch(() => {});
     closeSheet();
-    tellNote(`★「${n}」を登録しました。${d.pet && d.on ? "録音中に、返事に声で答えたり、たまに鳴いたりします。" : "続けて追加できます。"}`);
+    if (d.guest) adopt(d.talk, d.guest, n);
+    tellNote(`★「${n}」をお気に入りに登録しました。${d.pet && d.on ? "録音中に、返事に声で答えたり、たまに鳴いたりします。" : "続けて追加できます。"}`);
   };
   name.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) done(); };
-  sheet(el("h2", {}, d.pet ? `${kind}の声が録れました` : "声が録れました"), el("p.small", {}, d.twin ? `「${d.twin}」と声が似ています。同じ人なら「やめる」を押してください。` : "名前を入れてください。"),
+  const others = d.guest && !d.pet ? Object.entries(voices).filter(([, v]) => !v.pet).map(([n]) => n) : [];
+  sheet(el("h2", {}, d.guest ? "★ お気に入りに登録" : d.pet ? `${kind}の声が録れました` : "声が録れました"), el("p.small", {}, d.guest ? `「${d.was}」の声に、名前を付けます。この会話の「${d.was}」の発言も、その名前に変わります。${d.short ? "まだ声が短いので、聞き分けを間違えるかもしれません。あとで「設定」から録り直せます。" : ""}` : d.twin ? `「${d.twin}」と声が似ています。同じ人なら「やめる」を押してください。` : "名前を入れて、★お気に入りに登録します。"),
+    d.clip && !S.recording ? el("div.row", { style: "margin-top:10px" }, btn("▶ この声を聞く", () => play({ audio: Float32Array.from(d.clip, (v) => v / 32767), rate: 16000 }).catch(() => {}), "plain.s")) : "",
     el("div.row", { style: "flex-wrap:nowrap; align-items:flex-start; margin-top:12px" }, pic, el("div", { style: "flex:1; min-width:0" }, name, warn)), sw,
-    el("div.row.end", {}, btn("やめる", () => { closeSheet(); tellNote("登録をやめました。"); }, "plain"), btn("決定", done)));
+    others.length ? el("div.row", { style: "margin-top:8px" }, el("span.small", {}, "登録してある人なら"), others.map((n) => btn(`★ ${n}`, () => {      // 別の人として聞こえていただけなら、その人の声に足す
+      const v = voices[n], sum = v.vec.map((e, i) => e * 0.6 + d.vec[i] * 0.4), len = Math.hypot(...sum) || 1;
+      v.vec = sum.map((e) => e / len); saveVoices(); closeSheet(); adopt(d.talk, d.guest, n); say(`「${d.was}」を「${n}」にしました。`);
+    }, "plain.s"))) : "",
+    el("div.row.end", {}, btn("やめる", () => { closeSheet(); tellNote("登録をやめました。"); }, "plain"), btn("★ 登録", done)));
   if (!PHONE) name.focus();
 }
 
@@ -1181,7 +1276,7 @@ function renamePerson(old, to) {
   if (voices[to]) { tell("同じ名前の人がいます", `「${to}」はすでに登録されています。`); return; }
   voices = Object.fromEntries(Object.entries(voices).map(([k, v]) => [k === old ? to : k, v]));
   if (faces[old]) { faces[to] = faces[old]; delete faces[old]; saveFaces(); }
-  for (const t of talks) { let hit = false; for (const m of t.messages) if (m.kind !== "topic" && m.name === old) { m.name = to; hit = true; } if (hit) saveTalk(t); }
+  for (const t of talks) { let hit = false; for (const m of t.messages) if (m.kind !== "topic" && !m.guest && m.name === old) { m.name = to; hit = true; } if (hit) saveTalk(t); }
   saveVoices(); drawSettings();
 }
 
@@ -1279,7 +1374,7 @@ function editX(p) {
 const b64 = (pcm) => { const u = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength); let s = ""; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode(...u.subarray(i, i + 32768)); return btoa(s); };
 const unb64 = (s) => new Int16Array(Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer);
 function exportAll() {
-  const s = new Date(), url = URL.createObjectURL(new Blob([JSON.stringify({ app: "oshaberi", v: 1, talks, voices: Object.fromEntries(Object.entries(voices).map(([k, v]) => [k, v.pet && !v.house ? { ...v, cries: v.cries.map((c) => ({ ...c, pcm: b64(c.pcm) })) } : v])), x: xPeople, faces })], { type: "application/json" }));
+  const s = new Date(), url = URL.createObjectURL(new Blob([JSON.stringify({ app: "oshaberi", v: 1, talks: talks.map((t) => ({ ...t, guests: undefined })), voices: Object.fromEntries(Object.entries(voices).map(([k, v]) => [k, v.pet && !v.house ? { ...v, cries: v.cries.map((c) => ({ ...c, pcm: b64(c.pcm) })) } : v])), x: xPeople, faces })], { type: "application/json" }));
   el("a", { href: url, download: `ポチたま会話_${s.getFullYear()}${two(s.getMonth() + 1)}${two(s.getDate())}.json` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
@@ -1290,8 +1385,8 @@ function importAll() {
       const d = JSON.parse(await f.files[0].text());
       if (d.app !== "oshaberi" || !Array.isArray(d.talks)) throw new Error("このアプリで書き出したファイルではありません");
       const text = (v) => String(v ?? ""), num = (v, o) => (Number.isFinite(v) ? v : o), pic = (v) => typeof v === "string" && /^data:image\/(jpeg|png);base64,[\w+/=]+$/.test(v), have = new Set(talks.map((t) => t.id));
-      const fresh = d.talks.filter((t) => t?.id && !have.has(t.id) && Array.isArray(t.messages) && t.messages.length).map((t) => ({ id: text(t.id), title: text(t.title), by: text(t.by), lang: LANGS[t.lang] ? t.lang : "", rap: null,
-        messages: t.messages.map((m) => ({ name: text(m.name), text: text(m.text), time: num(m.time, 0), color: num(m.color, BLUE), sure: m.sure !== false, lang: text(m.lang) || "ja", tr: text(m.tr), trLang: text(m.trLang), liked: !!m.liked, before: text(m.before), ...(PETS[m.pet] ? { kind: m.kind === "animal" ? "animal" : "cry", pet: m.pet, house: !!m.house } : m.kind ? { kind: "topic", user: text(m.user), posted: text(m.posted) } : {}) })) }));
+      const fresh = d.talks.filter((t) => t?.id && !have.has(t.id) && Array.isArray(t.messages) && t.messages.length).map((t) => ({ id: text(t.id), title: text(t.title), by: text(t.by), lang: LANGS[t.lang] ? t.lang : "", free: !!t.free, rap: null,
+        messages: t.messages.map((m) => ({ name: text(m.name), text: text(m.text), time: num(m.time, 0), color: num(m.color, BLUE), sure: m.sure !== false, lang: text(m.lang) || "ja", tr: text(m.tr), trLang: text(m.trLang), liked: !!m.liked, before: text(m.before), ...(m.guest ? { guest: text(m.guest).slice(0, 6) } : {}), ...(PETS[m.pet] ? { kind: m.kind === "animal" ? "animal" : "cry", pet: m.pet, house: !!m.house } : m.kind ? { kind: "topic", user: text(m.user), posted: text(m.posted) } : {}) })) }));
       for (const t of fresh) { talks.push(t); saveTalk(t); }
       for (const [k, v] of Object.entries(d.voices ?? {})) if (!voices[k] && Array.isArray(v?.vec) && v.vec.length === 256 && v.vec.every(Number.isFinite)) {
         voices[k] = { vec: v.vec, color: num(v.color, BLUE) };

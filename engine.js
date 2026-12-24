@@ -2,7 +2,7 @@
 // 音はこの端末の中だけで処理し、どこにも送らない。
 //   文字起こし: Whisper（OpenAI、MIT）  話者の判別: WeSpeaker ResNet34-LM（CC BY 4.0）
 import * as ort from "./ort/ort.wasm.min.mjs";
-import { FFT, getFile, isKept, sizeOf } from "./files.js?v=6";
+import { FFT, getFile, isKept, sizeOf } from "./files.js?v=7";
 
 const SR = 16000;
 
@@ -270,21 +270,67 @@ async function split(x, people) {
     const mid = Math.min((c + 0.5) * HOP, n - 1), m = avg(starts.flatMap((i, j) => (i <= mid && mid < i + WIN ? [[...s[j], 0.3]] : [])));
     runs.push([m.indexOf(Math.max(...m)), c, c + 1]);
   }
-  runs = join(runs);
-  const len = (r) => r[2] - r[1];
-  while (runs.length > 1) {                         // 短すぎる区間は、長いほうの隣に含める
-    const i = runs.reduce((a, r, k) => (len(r) < len(runs[a]) ? k : a), 0);
-    if (len(runs[i]) * HOP >= SR) break;
-    const near = [runs[i - 1], runs[i + 1]].filter(Boolean).reduce((a, b) => (len(b) > len(a) ? b : a));
-    runs[i][0] = near[0];
-    runs = join(runs);
-  }
+  runs = smooth(runs, SR);
   const cuts = [0, ...runs.slice(1).map((r) => quietest(x, r[1] * HOP)), n], parts = [];
   for (let i = 0; i + 1 < cuts.length; i++) {
     const [a, b] = [cuts[i], cuts[i + 1]], inside = s.filter((_, j) => a <= starts[j] + WIN / 2 && starts[j] + WIN / 2 < b);
     if (b - a >= SR / 4 && inside.length) parts.push([a, b, inside]);
   }
   return name(parts);
+}
+
+/** フリーモード: 登録に関係なく、発言を話し手ごとに分ける。
+ *  people は登録した声、guests はこの会話で聞いた声（どちらも 名前 → 声の特徴）。
+ *  結果の name は people か guests の名前。はじめて聞く声なら空で、fresh が同じなら同じ人 */
+async function splitFree(x, people, guests) {
+  const n = x.length, known = { ...people, ...guests }, names = Object.keys(known);
+  const strict = (k) => (k in people ? KNOWN : 0.38);
+  const nearest = (v) => names.map((k) => [k, dot(v, known[k])]).sort((a, b) => b[1] - a[1])[0] ?? ["", -1];
+  if (n < 2 * SR) {
+    let clip = x;
+    if (n < WIN) { clip = new Float32Array(WIN); for (let i = 0; i < WIN; i++) clip[i] = x[i % n]; }      // 短い声は、くり返して長さをそろえる
+    const vec = (await embed([clip]))[0], [k, s] = nearest(vec);
+    return [{ a: 0, b: n, name: s >= (n >= SR ? strict(k) - 0.05 : KNOWN_SHORT) ? k : "", fresh: 0, vec, near: k, sim: s, sure: s > 0.35 }];
+  }
+  const starts = windows(n), vecs = await embed(starts.map((i) => x.subarray(i, i + WIN)));
+  // どの声にも似ていない窓を集め、似たものどうしを1人とみなす
+  let groups = vecs.flatMap((v, i) => (nearest(v)[1] < strict(nearest(v)[0]) ? [[i]] : []));
+  const like = (p, q) => { let s = 0; for (const i of p) for (const j of q) s += dot(vecs[i], vecs[j]); return s / (p.length * q.length); };
+  for (;;) {
+    let best = 0.42, at = null;
+    for (let i = 0; i < groups.length; i++) for (let j = i + 1; j < groups.length; j++) { const s = like(groups[i], groups[j]); if (s > best) { best = s; at = [i, j]; } }
+    if (!at) break;
+    groups[at[0]] = [...groups[at[0]], ...groups[at[1]]]; groups.splice(at[1], 1);
+  }
+  const enough = groups.filter((g) => g.length >= 2);
+  groups = enough.length ? enough : names.length ? [] : groups.sort((a, b) => b.length - a.length).slice(0, 1);
+  const cols = [...names.map((k) => known[k]), ...groups.map((g) => unit(avg(g.map((i) => vecs[i]))))];
+  const s = vecs.map((v) => cols.map((c) => dot(v, c)));
+  let runs = [];
+  for (let c = 0; c < Math.ceil(n / HOP); c++) {
+    const mid = Math.min((c + 0.5) * HOP, n - 1), m = avg(starts.flatMap((i, j) => (i <= mid && mid < i + WIN ? [s[j]] : [])));
+    runs.push([m.indexOf(Math.max(...m)), c, c + 1]);
+  }
+  runs = smooth(runs, SR);
+  const cuts = [0, ...runs.slice(1).map((r) => quietest(x, r[1] * HOP)), n];
+  return runs.flatMap(([id], i) => {
+    const [a, b] = [cuts[i], cuts[i + 1]], inside = vecs.filter((_, j) => a <= starts[j] + WIN / 2 && starts[j] + WIN / 2 < b);
+    if (b - a < SR / 4) return [];
+    const vec = inside.length ? unit(avg(inside)) : cols[id], sim = dot(vec, cols[id]);
+    return [{ a, b, name: names[id] ?? "", fresh: id - names.length, vec, near: nearest(vec)[0], sim, sure: sim > 0.35 }];
+  });
+}
+/** 短すぎる区間を、長いほうの隣に含める */
+function smooth(runs, least) {
+  runs = join(runs);
+  const len = (r) => r[2] - r[1];
+  while (runs.length > 1) {
+    const i = runs.reduce((a, r, k) => (len(r) < len(runs[a]) ? k : a), 0);
+    if (len(runs[i]) * HOP >= least) break;
+    runs[i][0] = [runs[i - 1], runs[i + 1]].filter(Boolean).reduce((a, b) => (len(b) > len(a) ? b : a))[0];
+    runs = join(runs);
+  }
+  return runs;
 }
 
 /** 言葉の途中で切らないよう、前後0.6秒で一番静かなところを探す */
@@ -354,6 +400,36 @@ function cryText(kind, p, x) {
     : [[[90, 91], "モー"], [[93, 94], "ブーブー"], [[95, 96, 97], "メェー"], [[87, 89], "ヒヒーン"], [[132, 133], "ケロケロ"], [[123, 124], "チュー"], [[126, 127], "リーン、リーン"], [[110, 109], "ガオー"]];
   return say.map(([ids, t]) => [is(...ids), t]).filter(([v]) => v > 0.2 && v >= top * 0.6).sort((a, b) => b[0] - a[0])[0]?.[1] ?? (kind === "bird" ? "チュンチュン" : "♪");
 }
+/** 人が話している音らしいか（フリーモードで、物音や音楽を発言にしないため） */
+async function talking(x) {
+  const p = await tagOnce(x, 0.25).catch(() => null);      // 部品がまだ届いていないときは、声のふるえだけで見る
+  if (!p) return { voice: 0, other: 0, hum: hum(x) };
+  const voice = most(p, range(0, 36));      // 話し声・笑い声・歌など、人の声
+  let other = 0;
+  for (let i = 37; i < p.length; i++) if (p[i] > other) other = p[i];
+  return { voice, other, hum: hum(x) };
+}
+/** 声帯が鳴っているような、規則正しいふるえが続く長さ（秒） */
+function hum(x) {
+  const size = 640, step = 160, e = [];
+  for (let i = 0; i + size <= x.length; i += step) e.push(rms(x.subarray(i, i + size)));
+  const top = Math.max(...e, 1e-6);
+  let run = 0, best = 0;
+  e.forEach((v, k) => {
+    let hit = false;
+    if (v > 0.2 * top) {
+      const f = x.subarray(k * step, k * step + size), h = size / 2;
+      for (let lag = 40; lag <= 213 && !hit; lag++) {      // 75〜400Hz
+        let s = 0, a = 0, b = 0;
+        for (let i = 0; i < h; i++) { s += f[i] * f[i + lag]; a += f[i] ** 2; b += f[i + lag] ** 2; }
+        hit = s > 0.8 * Math.sqrt(a * b);
+      }
+    }
+    run = hit ? run + 1 : 0;
+    if (run > best) best = run;
+  });
+  return (best * step) / SR;
+}
 const voicePrint = async (x) => { const y = new Float32Array(Math.max(WIN, x.length)); for (let i = 0; i < y.length; i++) y[i] = x[i % x.length]; return (await embed([y.subarray(0, WIN)]))[0]; };
 
 /** 登録のとき: その動物の声に聞こえるか */
@@ -418,6 +494,9 @@ const jobs = {
   kept: ({ size }) => isKept(need(size)),
   voice: ({ audio }) => voiceOf(audio),
   split: ({ audio, people }) => split(audio, people),
+  splitFree: ({ audio, people, guests }) => splitFree(audio, people, guests),
+  talking: ({ audio }) => talking(audio),
+  hum: ({ audio }) => hum(audio),
   write: ({ audio, lang, prompt }) => transcribe(audio, lang, prompt),
   which: ({ audio, langs }) => which(audio, langs),
   cry, cries,

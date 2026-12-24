@@ -1,5 +1,5 @@
 // ポチたま会話 — 言葉の処理（絵文字・題名・X の文章の読み取り・歌詞）と、発言の区切り
-import { EMOJI, THINGS, DULL, FIGHT, GRAVE } from "./data.js?v=6";
+import { EMOJI, THINGS, DULL, FIGHT, GRAVE } from "./data.js?v=7";
 
 const nfkc = (s) => s.normalize("NFKC");
 const uniq = (a) => [...new Set(a)];
@@ -122,6 +122,53 @@ export function commonWords(a, b) {
   return words.filter((w) => b.includes(w) && !DULL.has(w));
 }
 
+// ───────────── フリーモードの話し手 ─────────────
+const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+/** 登録していない人の声を、会話の中で「Aさん」「Bさん」と呼び分ける */
+export class Guests {
+  /** list: [{ id, sum: 声の特徴の合計, n: 聞いた長さ（秒） }] */
+  constructor(list = []) { this.list = list; }
+  vec(id) { const g = this.list.find((v) => v.id === id); if (!g) return null; const n = Math.sqrt(dot(g.sum, g.sum)) || 1; return g.sum.map((v) => v / n); }
+  vecs() { return Object.fromEntries(this.list.map((g) => [`#${g.id}`, this.vec(g.id)])); }
+  add(vec, sec) {
+    let i = 0;
+    while (this.list.some((g) => g.id === Guests.letter(i)) || this.used?.has(Guests.letter(i))) i++;
+    this.list.push({ id: Guests.letter(i), sum: vec.map((v) => v * sec), n: sec });
+    return Guests.letter(i);
+  }
+  static letter(i) { return i < 26 ? String.fromCharCode(65 + i) : `A${i - 25}`; }
+  /** 分けた結果に、呼び名を付ける。登録した人なら、その名前（@ 付き）を返す */
+  place(parts) {
+    const fresh = new Map();
+    return parts.map((q) => {
+      const sec = (q.b - q.a) / SR;
+      let id = q.name.startsWith("#") ? q.name.slice(1) : "";
+      if (q.name && !id) return `@${q.name}`;
+      if (!id && fresh.has(q.fresh)) id = fresh.get(q.fresh);
+      if (!id && sec < 1.2 && q.near) { if (!q.near.startsWith("#")) return `@${q.near}`; id = q.near.slice(1); }      // とても短い声では、新しい人を増やさない
+      if (!id) { id = this.add(q.vec, sec); fresh.set(q.fresh, id); return id; }
+      const g = this.list.find((v) => v.id === id);
+      if (g && sec >= 0.8 && q.sim > 0.3) { g.sum = g.sum.map((v, i) => v + q.vec[i] * sec); g.n += sec; }
+      return id;
+    });
+  }
+  /** 聞くうちに同じ人だと分かった声をまとめる。{ まとめられた呼び名: まとめ先 } を返す */
+  merge(limit = 0.55) {
+    const to = {};
+    for (let again = true; again;) {
+      again = false;
+      for (let i = 0; i < this.list.length && !again; i++) for (let j = i + 1; j < this.list.length; j++) {
+        const [a, b] = [this.list[i], this.list[j]];
+        if (dot(this.vec(a.id), this.vec(b.id)) < (Math.min(a.n, b.n) < 3 ? limit - 0.13 : limit)) continue;
+        a.sum = a.sum.map((v, k) => v + b.sum[k]); a.n += b.n; this.list.splice(j, 1); to[b.id] = a.id;
+        for (const k in to) if (to[k] === b.id) to[k] = a.id;
+        again = true; break;
+      }
+    }
+    return to;
+  }
+}
+
 // ───────────── 名前を呼ばれたか ─────────────
 /** 「たま、おいで」で気づき、「たまに」「たまご」「あたま」では気づかないように、前後の字も見る */
 export function isCalled(name, text) {
@@ -134,7 +181,7 @@ export function isCalled(name, text) {
 }
 
 // ───────────── 返事 ─────────────
-const REPLIES = new Set("はい はーい はいはい うん うんうん ふん ううん いいえ いえ いえいえ いや いやいや ええ えー そう そうそう そうか そっか 違う ちがう 違います ちがいます なるほど もちろん 了解 わかった 分かった わかりました 分かりました おーけー おっけー ok okay いい いいね いいよ だめ ほんと ほんとう 本当 本当に へえ へー ふーん まあね まあ たしかに 確かに その通り yes yeah yep yup no nope sure right".split(" "));
+const REPLIES = new Set("はい はーい はいはい うん うんうん ん んん ふん ううん いいえ いえ いえいえ いや いやいや ええ えー そう そうそう そうか そっか 違う ちがう 違います ちがいます なるほど もちろん 了解 わかった 分かった わかりました 分かりました おーけー おっけー ok okay いい いいね いいよ だめ ほんと ほんとう 本当 本当に へえ へー ふーん まあね まあ たしかに 確かに その通り yes yeah yep yup no nope sure right".split(" "));
 /** 「はい」「ううん」「そうだね」のような返事か（「はい、そうです。」のように、返事で始まる文も含む） */
 export function isReply(text) {
   const t = nfkc(text).trim().toLowerCase().replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 96));

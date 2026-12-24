@@ -1,12 +1,12 @@
 // ポチたま会話 — 画面と、全体の流れ
 // 声・文字・写真は、この端末のブラウザの中だけに残る。外とつながるのは、利用者が「送る」を押したときと、
 // SNS の人の公開の投稿を読むとき（sns.js に書いた公式の API だけ）。会話の内容は送らない。
-import { COLORS, AVOID } from "./data.js?v=12";
-import { T, english, setUi, tx } from "./i18n.js?v=12";
-import { SERVICES, goodUser, readAccount, readNewest, readSns } from "./sns.js?v=12";
-import { BLOCK, Guests, Loudness, Segmenter, callName, closeness, defaultTitle, ease, glue, isCalled, isJa, isReply, isSmallFix, makeTitle, phrases, pickEmoji, plainPosts, postMark, rapWords, readXArchive, readXText, rms, showFix, spoken, to16k } from "./lib.js?v=12";
+import { COLORS, AVOID } from "./data.js?v=13";
+import { T, english, setUi, tx } from "./i18n.js?v=13";
+import { SERVICES, goodUser, readAccount, readNewest, readSns } from "./sns.js?v=13";
+import { BLOCK, Guests, Loudness, Segmenter, callName, closeness, defaultTitle, ease, glue, isCalled, isJa, isReply, isSmallFix, makeTitle, phrases, pickEmoji, plainPosts, postMark, rapWords, readXArchive, readXText, rms, showFix, spoken, to16k } from "./lib.js?v=13";
 
-const VERSION = 12;
+const VERSION = 13;
 const ENROLL_SEC = 6, ENROLL_LIMIT = 40, JOIN_PAUSE = 1.2, JOIN_EVERY = 20, JOINS_IN_A_ROW = 3, RAP_VERSION = 2;
 const MINE = 0, BLUE = 1, WHITE = 6;
 const VOICES = { get f() { return T`女性`; }, get f2() { return T`女性・低め`; }, get m() { return T`男性`; }, get m2() { return T`男性・高め`; } };
@@ -40,7 +40,7 @@ function svg(body, box = 24, attrs = "") {
 }
 
 // ───────────── 絵（アイコン） ─────────────
-const TONE = { mic: ["#ff6b5e", "#e5392f"], stop: ["#ff6b5e", "#e5392f"], gear: ["#8b96a8", "#5f6b7e"], camera: ["#8b7bf5", "#6148df"], list: ["#ffb84d", "#ef8a17"], globe: ["#3cc7b4", "#0f9488"], star: ["#ffcf4a", "#f0a010"], share: ["#8b96a8", "#5f6b7e"], home: ["#8b7bf5", "#6148df"],
+const TONE = { mic: ["#ff6b5e", "#e5392f"], stop: ["#ff6b5e", "#e5392f"], gear: ["#8b96a8", "#5f6b7e"], camera: ["#8b7bf5", "#6148df"], list: ["#ffb84d", "#ef8a17"], star: ["#ffcf4a", "#f0a010"], share: ["#8b96a8", "#5f6b7e"], home: ["#8b7bf5", "#6148df"],
   post: ["#4a5160", "#14181f"], chat: ["#4fd07a", "#1fa850"], copy: ["#6ea8ff", "#2f66dd"], save: ["#ffb84d", "#ef8a17"], photo: ["#4fd07a", "#1fa850"] };
 const DRAW = {
   mic: '<rect x="39" y="19" width="22" height="39" rx="11"/><path d="M32.7 46a17.3 17.3 0 0 0 34.6 0M50 64v13M39 78h22" fill="none" stroke="#fff" stroke-width="5.5" stroke-linecap="round"/>',
@@ -49,7 +49,6 @@ const DRAW = {
 star: '<path d="M50 19l9.600 20 21.900 2.900-16 15.200 4 21.800L50 68.400 30.500 78.900l4-21.800-16-15.200L40.400 39z" stroke="#fff" stroke-width="4" stroke-linejoin="round"/>',
   share: '<g fill="none" stroke="#fff" stroke-width="6.500" stroke-linecap="round" stroke-linejoin="round"><path d="M50 60V22M37 34l13-13 13 13"/><path d="M36 46h-6a4 4 0 0 0-4 4v24a4 4 0 0 0 4 4h40a4 4 0 0 0 4-4V50a4 4 0 0 0-4-4h-6"/></g>',
   home: '<path d="M50 20 19 47h9v29a4 4 0 0 0 4 4h36a4 4 0 0 0 4-4V47h9z"/><path d="M50 46v20M40 56h20" stroke="#6b52e4" stroke-width="6" stroke-linecap="round"/>',
-  globe: '<g fill="none" stroke="#fff" stroke-width="5"><circle cx="50" cy="50" r="27"/><ellipse cx="50" cy="50" rx="11" ry="27"/><path d="M23 50h54"/></g>',
   camera: '<path fill-rule="evenodd" d="M40 26h20l5 8h6a9 9 0 0 1 9 9v23a9 9 0 0 1-9 9H29a9 9 0 0 1-9-9V43a9 9 0 0 1 9-9h6zM50 40.500a14 14 0 1 0 0 28 14 14 0 0 0 0-28z"/><circle cx="50" cy="54.500" r="8.500"/>',
   gear: `<path fill-rule="evenodd" d="${Array.from({ length: 8 }, (_, k) => { const a = (Math.PI * k) / 4, c = Math.cos(a), s = Math.sin(a), p = (r, t) => `${(50 + c * r - s * t).toFixed(1)} ${(50 + s * r + c * t).toFixed(1)}`; return `M${p(18, -8)}L${p(31, -5)}L${p(31, 5)}L${p(18, 8)}z`; }).join("")}"/><path fill-rule="evenodd" d="M50 27a23 23 0 1 0 0 46 23 23 0 0 0 0-46zm0 13.500a9.500 9.500 0 1 1 0 19 9.500 9.500 0 0 1 0-19z"/>`,
   post: '<path d="M18 50 82 20 47 57z"/><path d="M82 20 62 80 47 60z"/>',
@@ -122,7 +121,8 @@ const byDate = () => talks.sort((a, b) => b.messages.at(-1).time - a.messages.at
 byDate();
 
 // ───────────── 会話 ─────────────
-const newTalk = () => ({ id: "", title: "", by: "auto", messages: [], rap: null });
+const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+const newTalk = () => ({ id: newId(), title: "", by: "auto", messages: [], rap: null });
 const saidOf = (t) => t.messages.filter((m) => !m.kind);      // その場の人が話した発言（SNS の人の一言や、鳴き声は入れない）
 const liveOf = (t) => t.messages.filter((m) => !m.kind || m.kind === "cry");      // その場で聞こえた声（本物の鳴き声も入れる）
 const isPet = (m) => m.kind === "cry" || m.kind === "animal";      // cry: その場で鳴いた声、animal: アプリが鳴らした登録の声
@@ -143,7 +143,7 @@ const TALKING = 1.4 * 16000;                         // これより短い発言
 
 function saveTalk(t) {
   if (gone.has(t) || !liveOf(t).length) return;
-  if (!t.id) t.id = `${t.messages[0].time}-${Math.random().toString(36).slice(2, 7)}`;
+  t.id ||= newId();
   if (t.by === "auto") t.title = saidOf(t).length ? makeTitle(saidOf(t)) : T`${nameShown(liveOf(t)[0])}の声`;
   store("talks", "readwrite", (s) => s.put(JSON.parse(JSON.stringify(t)))).catch((e) => say(T`会話を保存できませんでした（${e?.message ?? e}）`, [], 30));
 }
@@ -168,9 +168,9 @@ class Helper {
   ask(job, data = {}, move = []) { this.start(); return new Promise((ok, ng) => { this.wait.set(++this.n, [ok, ng]); const q = [{ id: this.n, job, ...data }, move]; if (this.queue) this.queue.push(q); else this.w.postMessage(...q); }); }
   stop() { this.w?.terminate(); this.w = null; for (const p of this.wait.values()) p[1](new Error(T`止めました`)); this.wait.clear(); }
 }
-const engine = new Helper("./engine.js?v=12", (p) => { S.progress = p.progress; if (p.net) S.fetching = true; refresh(); prepareBar(); });
+const engine = new Helper("./engine.js?v=13", (p) => { S.progress = p.progress; if (p.net) S.fetching = true; refresh(); prepareBar(); });
 let loadNews = "";                                   // 声の部品を受け取っている間のお知らせ。済んだら消す
-const voicer = new Helper("./voice.js?v=12", (p) => { if (p.progress < 1) say(loadNews = T`声の部品を受け取っています… ${Math.round(p.progress * 100)}%（はじめの1回だけ）`, [], 60); else if (S.news[0] === loadNews) quiet(); });
+const voicer = new Helper("./voice.js?v=13", (p) => { if (p.progress < 1) say(loadNews = T`声の部品を受け取っています… ${Math.round(p.progress * 100)}%（はじめの1回だけ）`, [], 60); else if (S.news[0] === loadNews) quiet(); });
 
 /** いまの状態 */
 const S = { mode: "check", progress: 0, fetching: false, recording: null, mic: null, pending: 0, levels: [0, 0, 0, 0, 0], silentSince: null, hearing: false,
@@ -239,11 +239,10 @@ function buildDock() {
   dock.stop = icon("stop", T`停止`, stopRecording);
   dock.list = icon("list", T`一覧`, () => go({ kind: "home" }));
   dock.fav = icon("star", T`お気に入り`, () => go({ kind: "fav" }));
-  dock.lang = icon("globe", english() ? "English" : "日本語", chooseLang);
   dock.shot = icon("camera", T`スクショ`, () => screenshot(false));
   dock.set = icon("gear", T`設定`, () => go({ kind: "settings" }));
   dock.pets = el("div.pets", { role: "group", "aria-label": T`会話に入る動物や人` });
-  $("dock").replaceChildren(dock.pets, el("div.say", {}, dock.bars, dock.text, dock.acts), el("div.icons", {}, dock.rec, dock.stop, dock.list, dock.fav, dock.lang, dock.shot, dock.set));
+  $("dock").replaceChildren(dock.pets, el("div.say", {}, dock.bars, dock.text, dock.acts), el("div.icons", {}, dock.rec, dock.stop, dock.list, dock.fav, dock.shot, dock.set));
 }
 /** 会話の画面に並ぶ、犬や猫と、SNS の人のボタン。押すと会話に入り、もう一度押すと抜ける */
 function drawPets() {
@@ -449,7 +448,7 @@ async function openMic(onblock, onend) {
   const mic = { rate: 0, last: now(), close() { if (closed) return; closed = true; if (node) node.port.onmessage = null; from?.disconnect(); stream.getTracks().forEach((t) => { t.onended = null; t.stop(); }); session("playback"); } };
   const connect = async () => {
     const c = await openAudio();
-    if (!withMic.has(c)) { await c.audioWorklet.addModule("./mic.js?v=12"); withMic.add(c); }
+    if (!withMic.has(c)) { await c.audioWorklet.addModule("./mic.js?v=13"); withMic.add(c); }
     mic.rate = c.sampleRate;
     from = c.createMediaStreamSource(stream); node = new AudioWorkletNode(c, "mic", { numberOfOutputs: 0 });
     node.port.onmessage = ({ data }) => { mic.last = now(); came = true; onblock(data, mic.rate); };
@@ -647,11 +646,6 @@ const AI = {
 
 
 // ───────────── 言葉（日本語・英語） ─────────────
-function chooseLang() {
-  const one = (k, name, text) => el(`button.mode.lang${config.ui === k ? ".on" : ""}`, { onclick: () => setLang(k), "aria-pressed": config.ui === k }, el("b", {}, name), el("span", {}, text));
-  sheet(el("h2", {}, "言葉 / Language"), one("ja", "日本語", "画面も、聞き取りも日本語にします"), one("en", "English", "Screen and listening in English"), el("div.row.end", {}, btn(T`閉じる`, closeSheet, "plain")));
-}
-
 function setLang(k) {
   closeSheet();
   if (k === config.ui) return;

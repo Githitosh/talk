@@ -133,8 +133,6 @@ section.set { margin-bottom: 26px; }
 .crop img { position: absolute; left: 0; top: 0; transform-origin: 0 0; max-width: none; user-select: none; -webkit-user-drag: none; }
 .shot { display: flex; gap: 16px; align-items: center; margin-bottom: 14px; }
 .shot img { width: 108px; max-height: 130px; object-fit: cover; object-position: top; border-radius: 14px; border: 1px solid var(--line); }
-.mode.lang { background: #fff; border-color: var(--line); }
-.mode.lang.on { border-color: var(--accent); background: #e6eeff; }
 .snsb { display: inline-flex; align-items: center; gap: 8px; padding-left: 7px; }
 .snsb .face { font-size: 28px; }
 .sayso { background: var(--field); border-radius: 5px 16px 16px 16px; padding: 7px 14px; margin-top: 7px; width: fit-content; max-width: 100%; overflow-wrap: anywhere; }

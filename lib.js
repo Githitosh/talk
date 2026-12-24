@@ -1,6 +1,6 @@
 // ポチたま会話 — 言葉の処理（絵文字・題名・X の文章の読み取り・歌詞）と、発言の区切り
-import { ADS, AVOID_EN, DULL, DULL_EN, EMOJI, EMOJI_EN, FEEL, FIGHT, FIGHT_EN, GRAVE, KINDS, THINGS } from "./data.js?v=14";
-import { T, english } from "./i18n.js?v=14";
+import { ADS, AVOID_EN, CHATTY, DULL, DULL_EN, EMOJI, EMOJI_EN, FEEL, FIGHT, FIGHT_EN, GRAVE, KINDS, THINGS } from "./data.js?v=15";
+import { T, english } from "./i18n.js?v=15";
 
 const nfkc = (s) => s.normalize("NFKC");
 const uniq = (a) => [...new Set(a)];
@@ -25,16 +25,20 @@ export class Loudness {
 export class Segmenter {
   /** min: 声と認める最短の長さ、silence: 終わりとみなす静けさ、max: いったん区切る長さ（秒） */
   constructor(rate, { min = 0.25, silence = 0.7, max = 20 } = {}) { this.rate = rate; this.min = min; this.silence = silence; this.max = max; this.loud = new Loudness(); this.before = []; this.reset(); }
-  reset() { this.speaking = false; this.blocks = []; this.before = []; this.run = this.quiet = this.voiced = 0; }
+  reset() { this.speaking = false; this.blocks = []; this.before = []; this.cry = []; this.tail = []; this.run = this.quiet = this.voiced = this.after = 0; }
   feed(block, level = rms(block)) {
     const loud = this.loud.test(level);
     if (!this.speaking) {
       this.before.push(block);
       if (this.before.length > 13) this.before.shift();
       this.run = loud ? this.run + 1 : 0;
+      if (this.tail.length && ++this.after > 10 && this.run < 3) this.cry = this.tail = [];
       if (this.run >= 3) {
         this.speaking = true;
-        this.blocks = [...this.before];
+        // アプリの動物が鳴き終わる前から話していたなら、鳴いている間の音も付けて、話し始めを残す
+        const over = this.tail.length > 3 && this.tail.slice(-4).filter((b) => b.loud).length >= 3;
+        this.blocks = [...(over ? this.cry : []), ...this.tail.map((b) => b.block), ...this.before];
+        this.cry = this.tail = [];
         this.start = Date.now() - this.blocks.length * BLOCK * 1000;
         this.quiet = 0; this.voiced = this.run;
       }
@@ -45,10 +49,14 @@ export class Segmenter {
     if (loud) this.voiced++;
     return this.quiet * BLOCK >= this.silence || this.blocks.length * BLOCK >= this.max ? this.flush() : null;
   }
-  /** アプリの動物が鳴いている間の音は、静かだったことにして飛ばす */
-  skip(size) {
-    if (!this.speaking) { this.run = 0; this.before = []; return null; }
-    this.blocks.push(new Float32Array(size));
+  /** アプリの動物が鳴いている間の音。静かだったことにして飛ばすが、話し声と重なったときのために取っておく */
+  skip(block, ended = false) {
+    if (!this.speaking) {
+      this.run = this.after = 0; this.before = [];
+      if (!ended) { if (this.tail.length) { this.cry = []; this.tail = []; } this.cry = [...this.cry, block].slice(-60); } else this.tail = [...this.tail, { block, loud: this.loud.test(rms(block)) }].slice(-40);
+      return null;
+    }
+    this.blocks.push(new Float32Array(block.length));
     this.quiet++;
     return this.quiet * BLOCK >= this.silence ? this.flush() : null;
   }
@@ -222,6 +230,13 @@ export function isReply(text) {
   const first = t.split(/[、。,.!！?？\s…]/)[0], short = first.replace(/(なん)?(です|だ)?(よね|よな|よ|ね|な|なあ|か|っす)?$/, "");
   return REPLIES.has(first) || (short !== first && REPLIES.has(short));
 }
+
+const QUESTION = new RegExp(["[?？]", "(?:(?:です|ます|した|せん|しょう|よう|ろう|の|[たるいうくぐすつぬぶむ])か|かな|かしら|っけ|でしょう?|だろう?|よね|の|かい)$", "何(?!か|も|度|回|でも|とも|より|しろ)", "(?:なに|どこ|いつ|だれ|誰|どれ|どっち|どちら)(?!か|も|で)", "どんな", "なぜ", "なんで(?!も)", "どうして", "どう(?!も|ぞ|せ|か|に|や|し|ろ)", "いくつ", "いくら(?!で)",
+  "^(?:so |and |but |hey |oh |well )?(?:what|where|when|who|why|how|which|whose)\\b", "^(?:so |and |but |hey |oh |well )?(?:do|does|did|are|is|am|was|were|can|could|would|will|have|has|should|shall|may) (?:i|you|we|they|he|she|it|this|that|there|the|my|your|anyone|anybody)\\b"].join("|"), "iu");
+/** 「ご飯食べた？」のような、たずねる言葉か */
+export const isQuestion = (text) => nfkc(text).split(/(?<=[。.！!？?])/).some((s) => QUESTION.test(s.replace(/[。.！!、,\s]+$/, "").trim()));
+/** 「お腹すいた」「おはよう」のような、動物が声をかけたくなる言葉か */
+export const isChat = (text) => CHATTY.test(nfkc(text)) || kindsOf(nfkc(text)).some(([k]) => ["food", "sweets", "pets", "sleep"].includes(k));
 
 // ───────────── 直したところの表示 ─────────────
 /** 2つの文の、同じところと違うところを並べる */

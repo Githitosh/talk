@@ -180,3 +180,5 @@ export const KINDS = [
 export const FEEL = /(たい|たいな[あぁ]?|たくなった|ほしい|欲しい|[べっいきしけめ]た|んだ|好き|おいしい|美味しい|うまい|うますぎ|楽しい|楽しみ|かな|よね|だよ|かも|すぎ|すぎる|寒い|暑い|眠い|幸せ|最高)[。！!…〜～~ー]*$|\b(want|love|craving|miss|can't wait|so good)\b/iu;
 // 宣伝や、続きをリンクで見せる投稿など、口に出すと不自然な文
 export const ADS = /フォロ|リポスト|リツイ|拡散|抽選|キャンペーン|プレゼント企画|お知らせ|告知|予約受付|販売中|発売中|詳細|詳しくは|こちら|リンク|プロフ|固ツイ|公開しました|更新しました|【|】|[↓→⇒▼▶▷◆■●]|https?|\b(follow me|link in bio|giveaway|subscribe|sign up|click|check out|retweet|repost)\b/iu;
+// ポチやたまが、返事をしたくなる言葉（食べ物・動物・眠い話は、KINDS の表でも見る）
+export const CHATTY = /元気|すいた|空いた|ぺこ|ペコ|のど.?かわ|喉.?[乾渇]|ねむ|眠|疲れ|つかれ|寒[いくか]|さむ[いっ]|暑[いくか]|あつ[いっ]|痛い|うれし|嬉し|楽し|たのし|悲し|さみし|さびし|寂し|怖い|こわい|好き|かわい|可愛|すご[いっ]|すげ|凄|やば|びっくり|最高|おはよ|こんにち[はわ]|こんばん[はわ]|おやすみ|ただいま|おかえり|いただきます|ごちそうさま|行ってき|いってき|いってらっしゃい|ありがと|ごめん|やった[ーあ!！]|遊ぼ|遊び|おいで|おすわり|お手(?!洗|伝|数|紙|本|軽|頃|元|入)|いい子|よしよし|散歩|(?<![\p{L}'])(?:hungry|thirsty|sleepy|tired|cold|hot|sad|happy|cute|i love|wow|amazing|awesome|hello|hi|good (?:morning|night|evening|boy|girl)|thank you|thanks|sorry|come here|i'm home|let's (?:go|play|eat))(?![\p{L}])/iu;

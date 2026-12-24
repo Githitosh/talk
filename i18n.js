@@ -1,5 +1,5 @@
 // ポチたま会話 — 画面の言葉（日本語と英語）。日本語の文を T`…` で書き、英語は en.js の表から引く
-import { EN, EN_LIKE, EN_PARTS } from "./en.js?v=14";
+import { EN, EN_LIKE, EN_PARTS } from "./en.js?v=15";
 let ui = "ja";
 export const setUi = (k) => { ui = k; };
 export const english = () => ui === "en";

@@ -1,12 +1,12 @@
 // ポチたま会話 — 画面と、全体の流れ
 // 声・文字・写真は、この端末のブラウザの中だけに残る。外とつながるのは、利用者が「送る」を押したときと、
 // SNS の人の公開の投稿を読むとき（sns.js に書いた公式の API だけ）。会話の内容は送らない。
-import { COLORS, AVOID } from "./data.js?v=14";
-import { T, english, setUi, tx } from "./i18n.js?v=14";
-import { SERVICES, goodUser, readAccount, readNewest, readSns } from "./sns.js?v=14";
-import { BLOCK, Guests, Loudness, Segmenter, callName, closeness, defaultTitle, ease, glue, isCalled, isJa, isReply, isSmallFix, makeTitle, phrases, pickEmoji, plainPosts, postMark, rapWords, readXArchive, readXText, rms, showFix, spoken, to16k } from "./lib.js?v=14";
+import { COLORS, AVOID } from "./data.js?v=15";
+import { T, english, setUi, tx } from "./i18n.js?v=15";
+import { SERVICES, goodUser, readAccount, readNewest, readSns } from "./sns.js?v=15";
+import { BLOCK, Guests, Loudness, Segmenter, callName, closeness, defaultTitle, ease, glue, isCalled, isChat, isJa, isQuestion, isReply, isSmallFix, makeTitle, phrases, pickEmoji, plainPosts, postMark, rapWords, readXArchive, readXText, rms, showFix, spoken, to16k } from "./lib.js?v=15";
 
-const VERSION = 14;
+const VERSION = 15;
 const ENROLL_SEC = 6, ENROLL_LIMIT = 40, JOIN_PAUSE = 1.2, JOIN_EVERY = 20, JOINS_IN_A_ROW = 3, RAP_VERSION = 2;
 const MINE = 0, BLUE = 1, WHITE = 6;
 const VOICES = { get f() { return T`女性`; }, get f2() { return T`女性・低め`; }, get m() { return T`男性`; }, get m2() { return T`男性・高め`; } };
@@ -168,13 +168,13 @@ class Helper {
   ask(job, data = {}, move = []) { this.start(); return new Promise((ok, ng) => { this.wait.set(++this.n, [ok, ng]); const q = [{ id: this.n, job, ...data }, move]; if (this.queue) this.queue.push(q); else this.w.postMessage(...q); }); }
   stop() { this.w?.terminate(); this.w = null; for (const p of this.wait.values()) p[1](new Error(T`止めました`)); this.wait.clear(); }
 }
-const engine = new Helper("./engine.js?v=14", (p) => { S.progress = p.progress; if (p.net) S.fetching = true; refresh(); prepareBar(); });
+const engine = new Helper("./engine.js?v=15", (p) => { S.progress = p.progress; if (p.net) S.fetching = true; refresh(); prepareBar(); });
 let loadNews = "";                                   // 声の部品を受け取っている間のお知らせ。済んだら消す
-const voicer = new Helper("./voice.js?v=14", (p) => { if (p.progress < 1) say(loadNews = T`声の部品を受け取っています… ${Math.round(p.progress * 100)}%（はじめの1回だけ）`, [], 60); else if (S.news[0] === loadNews) quiet(); });
+const voicer = new Helper("./voice.js?v=15", (p) => { if (p.progress < 1) say(loadNews = T`声の部品を受け取っています… ${Math.round(p.progress * 100)}%（はじめの1回だけ）`, [], 60); else if (S.news[0] === loadNews) quiet(); });
 
 /** いまの状態 */
 const S = { mode: "check", progress: 0, fetching: false, recording: null, mic: null, pending: 0, levels: [0, 0, 0, 0, 0], silentSince: null, hearing: false,
-  lastTalk: 0, lastVoice: 0, lastJoin: 0, unanswered: [], joinsInARow: 0, lastCry: 0, nextCry: 0, petHeard: [], chorus: false, choosing: false, prepared: null, composing: false, rapping: null, news: ["", [], 0], untitled: null };
+  lastTalk: 0, lastVoice: 0, lastJoin: 0, unanswered: [], joinsInARow: 0, lastCry: 0, lastSmall: 0, nextCry: 0, cried: [], small: "", petHeard: [], chorus: false, choosing: false, prepared: null, composing: false, rapping: null, news: ["", [], 0], untitled: null };
 let page = { kind: "home" };
 
 const sizeText = (n) => T`約${Math.round(n / 1e6)}MB`;
@@ -250,7 +250,7 @@ function drawPets() {
   if (dock.pets.hidden) return;
   const list = Object.entries(voices).filter(([, v]) => v.pet).sort(([, a], [, b]) => (b.house ? 1 : 0) - (a.house ? 1 : 0));
   const t = page.talk;
-  dock.pets.replaceChildren(el("button.petb.freeb", { "aria-pressed": !!t.free, onclick: () => toggleFree(t) }, T`🎙 フリー${t.free ? T`中` : ""}`), ...list.map(([name, v]) => el("button.petb", { "aria-pressed": !!v.join, onclick: () => togglePet(name) }, `${PETS[v.pet][1]} ${petShown(name, v.house)}${v.join ? " ✓" : ""}`)),
+  dock.pets.replaceChildren(el("button.petb.freeb", { "aria-pressed": !!t.free, onclick: () => toggleFree(t) }, T`🎙 フリー${t.free ? T`中` : ""}`), ...list.map(([name, v]) => el("button.petb", { "aria-pressed": !!v.join, "data-pet": name, onclick: () => togglePet(name) }, `${PETS[v.pet][1]} ${petShown(name, v.house)}${v.join ? " ✓" : ""}`)),
     ...xPeople.filter((p) => p.posts.length).map((p) => el("button.petb.snsb", { "aria-pressed": !!p.join, onclick: () => toggleSns(p) }, face(p.name, `@${p.user}`, WHITE), `${nameOf(p)}${p.join ? " ✓" : ""}`)));
 }
 /** フリーモード（登録に関係なく、聞こえた会話を全部残す）と、★お気に入りだけを残すモードを切り替える */
@@ -263,7 +263,7 @@ function togglePet(name) {
   const v = voices[name];
   v.join = !v.join; saveVoices(); drawPets();
   if (!v.join) { S.petHeard = []; say(T`${petShown(name, v.house)}が会話から抜けました。`, [], 5); return; }
-  say(T`${petShown(name, v.house)}が入りました。「はい」などの返事に答えます。`, [], 8);
+  say(T`${petShown(name, v.house)}が入りました。返事や質問に、声で答えます。`, [], 8);
   if (!S.hearing) petCry([name, v], true);
 }
 let shownActs = null;
@@ -448,7 +448,7 @@ async function openMic(onblock, onend) {
   const mic = { rate: 0, last: now(), close() { if (closed) return; closed = true; if (node) node.port.onmessage = null; from?.disconnect(); stream.getTracks().forEach((t) => { t.onended = null; t.stop(); }); session("playback"); } };
   const connect = async () => {
     const c = await openAudio();
-    if (!withMic.has(c)) { await c.audioWorklet.addModule("./mic.js?v=14"); withMic.add(c); }
+    if (!withMic.has(c)) { await c.audioWorklet.addModule("./mic.js?v=15"); withMic.add(c); }
     mic.rate = c.sampleRate;
     from = c.createMediaStreamSource(stream); node = new AudioWorkletNode(c, "mic", { numberOfOutputs: 0 });
     node.port.onmessage = ({ data }) => { mic.last = now(); came = true; onblock(data, mic.rate); };
@@ -501,7 +501,7 @@ async function startRecording(free = null) {
       S.levels = [...S.levels.slice(1), level];
       S.silentSince = level > 0 ? null : (S.silentSince ?? now());
       // アプリが出している声を、だれかの発言として記録しない。動物の声は短いので、その間だけ飛ばして聞き続ける
-      const done = petSound() ? seg.s.skip(block.length) : busy() ? (seg.s.speaking ? seg.s.flush() : null) : seg.s.feed(block, level);
+      const done = petSound() ? seg.s.skip(block, !sound) : busy() ? (seg.s.speaking ? seg.s.flush() : null) : seg.s.feed(block, level);
       S.hearing = seg.s.speaking;
       if (S.hearing) S.lastVoice = now();
       if (done) recognize(talk, done);
@@ -510,7 +510,7 @@ async function startRecording(free = null) {
   } catch (e) { refresh(); tell(T`録音を始められません`, e.message); return; }
   S.recording = talk; S.silentSince = null; S.untitled = null;
   S.lastTalk = S.lastVoice = now(); S.lastJoin = -1e9; S.unanswered = []; S.joinsInARow = 0; S.prepared = null;
-  S.lastCry = S.lastTalk - 20; S.nextCry = S.lastTalk + 20 + Math.random() * 30; S.petHeard = [];
+  S.lastCry = S.lastSmall = S.lastTalk - 20; S.cried = []; S.nextCry = S.lastTalk + 20 + Math.random() * 30; S.petHeard = [];
   if (joinedSns().length) { readyVoice(); freshen(); }
   quiet(); stayAwake();
   if (page.kind !== "talk") go({ kind: "talk", talk }); else refresh();
@@ -539,7 +539,8 @@ function recognize(talk, { audio, start, voiced }) {
       const zones = kinds.length ? await engine.ask("cries", { audio, kinds, people }).catch(() => []) : [];
       let from = 0;
       for (const z of [...zones, { a: audio.length }]) { if (z.a - from > (zones.length ? 6400 : 0)) rest.push([from, z.a]); from = z.b; }
-      for (const z of zones) if (!gone.has(talk)) addCry(talk, z, start, audio.slice(z.a, z.b));
+      const own = (z) => S.cried.some((c) => c.pet === z.kind && start + z.b / 16 > c.from && start + z.a / 16 < c.to + 900);      // マイクに入った、アプリの動物の声
+      for (const z of zones) if (!gone.has(talk) && !own(z)) addCry(talk, z, start, audio.slice(z.a, z.b));
       for (const [f, t] of rest) {
         const part = audio.slice(f, t);
         for (const q of free ? await listenFree(talk, part, people) : await engine.ask("split", { audio: part, people })) {
@@ -729,14 +730,16 @@ function like(t, m) { m.liked = !m.liked; saveTalk(t); changed(t, m, m.liked); }
 
 // ───────────── アプリの声 ─────────────
 let sound = null, soundEnds = -1, soundIsPet = false;
-const petSound = () => soundIsPet && (!!sound || now() < soundEnds + 0.25);
-const busy = () => !!sound || now() < soundEnds + (soundIsPet ? 0.25 : 0.5);      // 話している間と、部屋の響きが消えるまでの少しの間
-async function play({ audio, rate, speed = 1, pet = false }) {
+const echo = () => (soundIsPet ? 0.25 : 0.5) + Math.min(0.4, ear?.outputLatency || 0);
+const petSound = () => soundIsPet && (!!sound || now() < soundEnds + echo());
+const busy = () => !!sound || now() < soundEnds + echo();      // 話している間と、部屋の響きが消えるまでの少しの間
+async function play({ audio, rate, speed = 1, gain = 1, pet = false }) {
   if (!S.recording && $("sheet").querySelector(".bars") === null) session("playback");
   const ctx = await openAudio(), b = ctx.createBuffer(1, audio.length, rate), s = ctx.createBufferSource();
   stopSound();
   b.copyToChannel(audio, 0);
-  s.buffer = b; s.playbackRate.value = speed; s.connect(ctx.destination);
+  s.buffer = b; s.playbackRate.value = speed;
+  if (gain === 1) s.connect(ctx.destination); else { const g = ctx.createGain(); g.gain.value = gain; s.connect(g).connect(ctx.destination); }
   const delay = 0.05, at = ctx.currentTime + delay;
   sound = s; soundIsPet = pet;
   s.start(at);
@@ -1054,7 +1057,7 @@ function drawFav() {
     note ? el("p.small", { id: "note", style: "margin-bottom:14px" }, note) : "",
     set(el("h2", {}, T`人の声`), el("p.small", {}, T`登録した声で、だれが話したかを見分けます。フリーモードの発言を長押ししても登録できます。`),
       el("div.people", {}, all.filter(([, v]) => !v.pet).map(([n, v]) => person(n, n, v.color, v.color === MINE ? T`自分` : "", () => editPerson(n))), tile(plusMark(), T`声を登録`, () => addVoice()))),
-    set(el("h2", {}, T`動物`), el("p.small", {}, T`返事に、声で答えます。`),
+    set(el("h2", {}, T`動物`), el("p.small", {}, T`返事や質問に、声で答えます。静かなときは、小さく鳴きます。`),
       el("div.people", {}, all.filter(([, v]) => v.pet).sort(([, a], [, b]) => (b.house ? 1 : 0) - (a.house ? 1 : 0)).map(([n, v]) => person(petShown(n, v.house), n, v.color, v.join ? T`参加中` : "", () => editPet(n), v.pet)), tile(plusMark(), T`動物を登録`, () => addVoice("dog")))),
     set(el("h2", {}, T`X・SNS の人`), el("p.small", {}, T`その場にいなくても、投稿の言葉で会話に加わります。食べ物の話になったら、食べ物の投稿から一言、という具合です。録音中に新しい投稿があれば、そのまま話します（X を除く）。`),
       el("div.people", {}, xPeople.map((p) => person(p.name, `@${p.user}`, WHITE, p.join ? T`参加中` : SERVICES[p.service].name, () => editSns(p))), tile(el("span", { style: "font-size:.42em; margin:0; font-weight:700" }, "X"), T`X から登録`, () => addSns("x")), tile(plusMark(), T`ほかの SNS`, () => addSns("bluesky"))),
@@ -1195,7 +1198,7 @@ function nameVoice(d) {
     if (d.pet) engine.ask("tagger").catch(() => {});
     closeSheet();
     if (d.guest) adopt(d.talk, d.guest, n);
-    tellNote(T`★「${n}」をお気に入りに登録しました。${d.pet && d.on ? T`録音中に、返事に声で答えたり、たまに鳴いたりします。` : T`続けて追加できます。`}`);
+    tellNote(T`★「${n}」をお気に入りに登録しました。${d.pet && d.on ? T`録音中に、返事や質問に声で答えます。静かなときは、小さく鳴きます。` : T`続けて追加できます。`}`);
   };
   name.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) done(); };
   const others = d.guest && !d.pet ? Object.entries(voices).filter(([, v]) => !v.pet).map(([n]) => n) : [];
@@ -1219,7 +1222,7 @@ function keepCry(raw, rate) {
   const fade = Math.round(rate * 0.012), n = Math.min(raw.length, rate * 4);
   return Int16Array.from({ length: n }, (_, i) => Math.max(-1, Math.min(1, (raw[i] / top) * 0.85 * Math.min(1, i / fade, (n - 1 - i) / fade))) * 32767);
 }
-const playCry = async (c, speed = 1) => play({ audio: Float32Array.from(c.pcm, (v) => v / 32767), rate: c.rate, speed, pet: true });
+const playCry = async (c, speed = 1, gain = 1) => play({ audio: Float32Array.from(c.pcm, (v) => v / 32767), rate: c.rate, speed, gain, pet: true });
 
 /** 拾った鳴き声の一覧。聞いて確かめ、使うものを選ぶ */
 function cryList(d, items, after) {
@@ -1313,21 +1316,24 @@ function petFromFile(d) {
   f.click();
 }
 
-/** 会話に入る動物が、鳴く頃合いかを調べる。返事に答えるほか、名前を呼ばれたとき、散歩やおやつの話のとき、あとはたまに */
+const HUSH = 5;                                      // だれも話さないとき、この秒数ごとに小さく鳴く
+/** 会話に入る動物が、鳴く頃合いかを調べる。返事や質問、「お腹すいた」などの言葉に答え、名前を呼ばれたときや、たまにも鳴く。静かなときは小さく鳴く */
 function maybeCry() {
   if (!S.recording || S.chorus || busy() || S.hearing || S.rapping || S.choosing || S.prepared) return;
-  const t = now(), pets = joined(), calm = t - S.lastVoice;
+  const t = now(), pets = joined(), calm = t - S.lastVoice, since = t - S.lastCry;
   S.petHeard = pets.length ? S.petHeard.filter((h) => t - h.at < 8) : [];
   if (!pets.length || calm < 0.25) return;
   const fresh = S.petHeard.map((h) => h.m);
-  if (fresh.some((m) => isReply(m.text))) { S.petHeard = []; chorus(pets); return; }      // 返事には、みんなで答える
+  if (fresh.some((m) => isReply(m.text) || isQuestion(m.text))) { S.petHeard = []; chorus(pets); return; }      // 返事や質問には、みんなで答える
   if (calm < 0.7) return;
   S.petHeard = [];
   const called = pets.find(([n, v]) => fresh.some((m) => isCalled(n, m.text) || (v.house && isCalled(petShown(n, true), m.text))));
-  if (called && t - S.lastCry > 4) { petCry(called); return; }
-  const near = t - S.lastCry > 25 && pets.find(([, v]) => fresh.some((m) => PETS[v.pet][3].test(m.text)));
-  if (near) { petCry(near); return; }
-  if (t > S.nextCry && S.lastTalk > S.lastCry && liveOf(S.recording).length) petCry(pets[Math.floor(Math.random() * pets.length)]);
+  if (called && since > 3) { petCry(called); return; }
+  if (since > 4 && fresh.some((m) => isChat(m.text) || pets.some(([, v]) => PETS[v.pet][3].test(m.text)))) { chorus(pets); return; }
+  if (S.pending) return;
+  // 声の終わりは 0.7 秒の静けさで決まるので、その分も無言の時間に入れる
+  if (t - Math.max(S.lastVoice - 0.7, soundIsPet ? 0 : soundEnds, S.lastCry, S.lastSmall) >= HUSH) { murmur(pets); return; }
+  if (calm < HUSH && t > S.nextCry && S.lastTalk > S.lastCry && liveOf(S.recording).length) petCry(pets[Math.floor(Math.random() * pets.length)]);
 }
 /** 会話に入っている動物が、順に鳴く。だれかが話し始めたら、そこでやめる */
 async function chorus(pets) {
@@ -1335,17 +1341,30 @@ async function chorus(pets) {
   try { for (const p of pets.slice(0, 4)) { if (!S.recording || S.hearing) break; await petCry(p, true); await sleep(120); } }
   finally { S.chorus = false; }
 }
+const pickCry = (v, short) => { const all = criesOf(v), some = short ? all.filter((c) => c.short) : all, pool = some.length ? some : all; return pool[Math.floor(Math.random() * pool.length)]; };
+/** 鳴いた時刻を控える。マイクに入った自分の声を、その場の動物の声と取り違えないため */
+const heardOwn = (pet, c) => { const from = Date.now(); S.cried = [...S.cried, { pet, from, to: from + (c.pcm.length / c.rate) * 1000 + 50 + (ear?.outputLatency || 0) * 1000 }].slice(-30); };
 async function petCry([name, v], short = false) {
-  const all = criesOf(v), some = short ? all.filter((c) => c.short) : all, pool = some.length ? some : all, c = pool[Math.floor(Math.random() * pool.length)], talk = S.recording;
+  const c = pickCry(v, short), talk = S.recording;
   if (!c) return;
   S.lastCry = now(); S.nextCry = S.lastCry + 40 + Math.random() * 80;
   let p;
   try { p = await playCry(c, 0.97 + Math.random() * 0.06); } catch (e) { say(T`声を出せませんでした（${e.message}）`); return; }
+  heardOwn(v.pet, c);
   if (talk && !gone.has(talk) && liveOf(talk).length) {
     const m = { name, text: cryShown(c.text, v.pet), time: Date.now(), color: v.color, sure: true, lang: config.ui, liked: false, before: "", kind: "animal", pet: v.pet, house: !!v.house };
     talk.messages.push(m); saveTalk(talk); added(talk, m);
   }
   await p.ended;
+}
+/** 静かなときの、小さなひと声。5秒ごとに続くので、会話の記録には残さず、ボタンが少し動くだけにする */
+async function murmur(pets) {
+  const others = pets.length > 1 ? pets.filter(([n]) => n !== S.small) : pets, [name, v] = others[Math.floor(Math.random() * others.length)], c = pickCry(v, true);
+  S.lastSmall = now(); S.small = name;
+  if (!c) return;
+  try { await playCry(c, 1.02 + Math.random() * 0.06, 0.28); } catch { return; }
+  heardOwn(v.pet, c);
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) [...dock.pets.children].find((b) => b.dataset.pet === name)?.animate([{ transform: "none" }, { transform: "translateY(-4px) rotate(-3deg)" }, { transform: "none" }], { duration: 320, easing: "ease-out" });
 }
 function tellNote(text) { note = text; if (page.kind === "fav") drawFav(); else { drawPets(); say(text); } }
 
@@ -1360,7 +1379,7 @@ function editPerson(name) {
 function editPet(name) {
   const v = voices[name];
   sheet(el("div.row", { style: "gap:14px" }, el("span", { style: "font-size:64px; line-height:0" }, face(name, name, v.color)), el("div", {}, el("h2", {}, petShown(name, v.house)), el("span.small", {}, PETS[v.pet][0]))), el("div.gap"),
-    toggle(T`会話に入る`, !!v.join, (on) => { v.join = on; saveVoices(); showFav(); }), el("p.small", {}, T`録音中に、だれかが「はい」「いいえ」などの返事をすると、声で答えます。名前を呼ばれたとき、散歩やおやつの話のとき、あとはたまにも鳴きます。会話の画面のボタンでも切り替えられます。`),
+    toggle(T`会話に入る`, !!v.join, (on) => { v.join = on; saveVoices(); showFav(); }), el("p.small", {}, T`録音中に、「はい」「いいえ」などの返事や、「ご飯食べた？」のような質問、「お腹すいた」などの言葉に、声で答えます。だれも話さないときは、5秒ごとに小さく鳴きます。会話の画面のボタンでも切り替えられます。`),
     el("div.row", { style: "margin-top:10px" }, criesOf(v).map((c) => btn(`▶ ${cryShown(c.text, v.pet)}`, () => playCry(c).catch(() => {}), "plain.s"))),
     el("div.row", { style: "margin-top:10px" }, btn(T`アイコンを変える`, () => pickImage((im) => { if (im) { faces[name] = im; saveFaces(); showFav(); } editPet(name); }), "plain.s"),
       btn(T`名前を変える`, () => askText(T`名前を変える`, name, (to) => renamePerson(name, to.slice(0, 20)), false), "plain.s"), v.house ? "" : btn(T`声を録り直す`, () => enrollPet({ pet: v.pet, name }), "plain.s")),
@@ -1550,7 +1569,7 @@ for (const t of talks) if (t.by === "auto" && t.title === "おしゃべり") { t
 buildDock(); draw();
 setInterval(() => {
   if (S.recording && now() - S.mic.last > 4) { stopRecording(); tell(T`マイクの音が途切れました`, T`録音を止めました。画面を消したり、ほかのアプリに切り替えたりすると、録音は止まります。ここまでの会話は保存してあります。`); }
-  watchPosts(); sayNews(); maybeJoin(); maybeCry(); refresh();
+  watchPosts(); maybeCry(); sayNews(); maybeJoin(); refresh();      // 動物の返事は短いので、先に
 }, 100);
 
 // 速く動かすための設定（同時に複数を動かす許可）は、2回目に開いたときから効くので、はじめだけ自動で開き直す

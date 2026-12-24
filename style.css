@@ -120,12 +120,16 @@ section.set { margin-bottom: 26px; }
 .face.guest { background: #fff; box-shadow: inset 0 0 0 .055em currentColor; }
 .m.free .bub { box-shadow: inset 0 0 0 2px var(--c); }
 .m.sing { position: relative; z-index: 2; }
-.m.sing .bub { transform: scale(1.09); transform-origin: left center; box-shadow: 0 0 0 5px var(--c), 0 10px 26px #0003; }
+.m.sing .bub { transform: translateX(var(--dx, 0px)) scale(calc(1 + (var(--z, 1.15) - 1) * .5)); transform-origin: left center; box-shadow: 0 0 0 5px var(--c), 0 10px 26px #0003; }
 .m.mine.sing .bub { transform-origin: right center; }
-.m.sing.big .bub { transform: scale(1.15); }
-.lyrics { text-align: center; font-size: 18px; line-height: 2; color: #a5aebc; }
+.m.sing.big .bub { transform: translateX(var(--dx, 0px)) scale(var(--z, 1.15)); }
+.lyrics { text-align: center; font-size: 16px; line-height: 2; color: #7d8797; text-wrap: balance; }
 .lyrics b { display: block; font-weight: 500; transition: color .12s, font-size .12s; }
-.lyrics b.on { color: #d92c63; font-size: 23px; font-weight: 700; line-height: 1.6; }
+.lyrics b.paws { margin: 3px 0; border-radius: 14px; background: var(--field); }
+.lyrics b.on { color: #d92c63; font-size: 19px; font-weight: 700; line-height: 1.68; }
+.lyrics b.paws.on { color: #b45f06; animation: hop .6s ease-in-out infinite; }
+@keyframes hop { 50% { transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .lyrics b.paws.on { animation: none; } }
 
 /* 声の登録 */
 .ring { position: relative; width: 124px; height: 124px; margin: 0 auto 12px; border-radius: 50%; display: grid; place-items: center; }

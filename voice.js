@@ -2,9 +2,9 @@
 // 文を声にするのは Open JTalk と hts_engine_API（修正 BSD）。声は「Mei」と「nitech_jp_atr503_m001」（CC BY 3.0）。
 // ビートは計算だけで作り、録音された素材や、ほかの曲は使わない。
 import open from "./jtalk/jtalk.mjs";
-import { FFT, getFile, isKept, sizeOf } from "./files.js?v=15";
+import { FFT, getFile, isKept, sizeOf } from "./files.js?v=16";
 
-const RATE = 44100, STEP = 220, VOICE_HZ = 118;          // ラップの声の高さの基準（一般的な男性の高さ）
+const RATE = 44100, STEP = 220, VOICE_HZ = 118, TEMPO = 100;      // ラップの声の高さの基準（一般的な男性の高さ）と、1分の拍の数
 const PARTS = ["jt-sys", "jt-matrix", "jt-char", "jt-unk", "voice-f", "voice-m"];
 let jt = null;
 
@@ -89,45 +89,6 @@ function pitchTrack(x) {
   return out;
 }
 
-/** 音の出だし（母音が立ち上がるところ）の位置を探す */
-function syllables(x) {
-  const n = 1024, fft = new FFT(n), w = hanning(n), spec = [], f = new Float64Array(n);
-  for (let i = 0; i < Math.max(1, x.length - n); i += STEP) {
-    for (let k = 0; k < n; k++) f[k] = (x[i + k] ?? 0) * w[k];
-    fft.power(f);
-    spec.push(Float64Array.from({ length: 86 }, (_, k) => Math.log1p(60 * Math.hypot(fft.re[k + 4], fft.im[k + 4]))));
-  }
-  if (spec.length < 8) return [];
-  let rise = [];
-  for (let i = 3; i < spec.length; i++) { let s = 0; for (let k = 0; k < 86; k++) s += Math.max(0, spec[i][k] - spec[i - 3][k]); rise.push(s); }
-  const g = hanning(7), gs = g.reduce((a, b) => a + b);
-  rise = rise.map((_, i) => g.reduce((s, v, k) => s + v * (rise[i + 3 - k] ?? 0), 0) / gs);
-  let peaks = [];
-  for (let i = 1; i < rise.length - 1; i++) if (rise[i] > rise[i - 1] && rise[i] >= rise[i + 1]) peaks.push(i);
-  const keep = [];                                  // 近すぎる山は、高いほうを残す
-  for (const p of [...peaks].sort((a, b) => rise[b] - rise[a])) if (keep.every((q) => Math.abs(p - q) >= 16)) keep.push(p);
-  const need = 0.12 * (Math.max(...rise) || 1);
-  peaks = keep.sort((a, b) => a - b).filter((p) => {
-    let l = rise[p], r = rise[p];
-    for (let i = p - 1; i >= 0 && rise[i] <= rise[p]; i--) l = Math.min(l, rise[i]);
-    for (let i = p + 1; i < rise.length && rise[i] <= rise[p]; i++) r = Math.min(r, rise[i]);
-    return rise[p] - Math.max(l, r) >= need;
-  });
-  return peaks.map((p) => Math.floor((p + 1.5) * STEP + n / 2));
-}
-
-/** 言葉の1音1音の出だしを16分音符にそろえる、時刻の対応表 [できあがり, もとの声] を作る */
-function onGrid(x, size, grid) {
-  const scale = size / x.length, table = [[0, 0]];
-  for (const s of syllables(x)) {
-    const goal = Math.floor(Math.round((s * scale) / grid) * grid), [t0, s0] = table[table.length - 1], l0 = size - goal, l1 = x.length - s;
-    if (!(goal > t0 && s > s0 && l0 > 0 && l1 > 0)) continue;
-    const a = (goal - t0) / ((s - s0) * scale), b = l0 / (l1 * scale);
-    if (a > 0.55 && a < 1.8 && b > 0.5 && b < 2) table.push([goal, s]);
-  }
-  return [...table, [size, x.length]];
-}
-
 /** 声を1周期ずつ切り出して並べ直し、長さと高さを別々に変える（PSOLA という方法） */
 function revoice(x, table, base, flat, lift) {
   const f0 = pitchTrack(x), voiced = f0.filter((v) => v > 0), middle = voiced.length ? median(voiced) : base;
@@ -160,12 +121,66 @@ function revoice(x, table, base, flat, lift) {
   return out.slice(0, size);
 }
 
+// ───────────── ラップの流れ ─────────────
+const VOWEL = /^([aiueoAIUEON]|cl)$/, BAR = 15;           // 1文は16分音符15個ぶん（1小節から、息つぎの1つを引いた長さ）
+/** 文を、16分音符の流れに乗せた声にする。長さと高さを決めてから声を作るので、音のつなぎ目がない。head: 最初の母音までの秒数 */
+async function flow(text, tick, { hz, end, push }) {
+  await load();
+  const told = jt.ccall("voice_plan", "string", ["number", "string"], [1, text.replace(/[\s　、。,.!！?？…「」]+/g, "")]);
+  const F = jt.ccall("voice_frame", "number", ["number"], [1]), ph = told.split(";").filter(Boolean).map((s) => { const [p, n, at] = s.split(" "); return { p, n: +n, at: +at }; });
+  const beats = [];                                 // 1音（拍）ごとに、子音と母音をまとめる
+  let head = [];
+  for (let i = 1; i < ph.length - 1; i++) { head.push(i); if (VOWEL.test(ph[i].p)) { beats.push({ con: head.slice(0, -1), vow: i, first: ph[i].at === 1 }); head = []; } }
+  if (beats.length < 2) return null;
+  const n = beats.length, len = beats.map(() => 1), ends = beats.flatMap((_, i) => (i === n - 1 || beats[i + 1].first ? [i] : []));
+  let spare = BAR - n;
+  const slot = (i) => len.slice(0, i).reduce((a, b) => a + b, 0);
+  for (const e of ends) if (e < n - 1 && spare > 0 && slot(e + 1) % 2) { len[e]++; spare--; }      // 言葉の頭を、8分音符の位置にそろえる
+  if (spare > 0) { len[n - 1]++; spare--; }
+  for (const e of ends) if (e < n - 1 && spare > 2) { len[e] += 2; spare -= 2; }
+  const unit = Math.min(1, (BAR + 0.5) / slot(n)) * tick, natural = [];
+  let t = 0;
+  for (const b of beats) { for (const i of b.con) t += ph[i].n * F; natural.push(t); t += ph[b.vow].n * F; }
+  // 母音の頭を、拍の位置7割・ふだんの話し方3割で決める（機械的にそろえすぎない）
+  const starts = beats.flatMap((b, i) => (b.first || !i ? [i] : [])), on = beats.map((_, i) => {
+    const s = starts.filter((k) => k <= i).at(-1), z = starts.find((k) => k > i) ?? n, g = slot(i) * unit, a = slot(s) * unit, b = slot(z) * unit;
+    return 0.7 * g + 0.3 * (a + ((natural[i] - natural[s]) / ((natural[z] ?? t) - natural[s])) * (b - a));
+  });
+  const lead = 0.1, frames = new Int32Array(ph.length).fill(5), lift = new Float32Array(ph.length), con = beats.map((b, i) => b.con.reduce((s, k) => s + Math.max(5 * F, Math.min(ph[k].n * F, (0.55 * ((on[i] - (on[i - 1] ?? on[i] - tick)) || tick)) / b.con.length)), 0));
+  const open = lead + con[0], stop = on[n - 1] + len[n - 1] * unit * 0.92;
+  let at = Math.round(lead / F);
+  frames[0] = at;
+  beats.forEach((b, i) => {
+    const goal = Math.round((open + on[i]) / F), each = Math.max(5, Math.floor((goal - at) / Math.max(1, b.con.length)));
+    b.con.forEach((k, j) => { frames[k] = j === b.con.length - 1 ? Math.max(5, goal - at) : each; at += frames[k]; });
+    const next = i < n - 1 ? open + on[i + 1] - con[i + 1] : open + stop;
+    frames[b.vow] = Math.max(5, Math.round(next / F) - at); at += frames[b.vow];
+    const p = i / (n - 1), up = (slot(i) % 4 === 0 ? push : 0) + 1.6 * (0.5 - p) + (i === n - 1 ? end : i === n - 2 ? end * 0.4 : 0);
+    for (const k of [...b.con, b.vow]) lift[k] = up;
+  });
+  frames[ph.length - 1] = Math.round(0.12 / F);
+  const a = jt._malloc(ph.length * 8), size = (jt.HEAPF32.set(new Float32Array(frames.buffer), a >> 2), jt.HEAPF32.set(lift, (a >> 2) + ph.length), jt.ccall("voice_flow", "number", ["number", "number", "number", "number", "number"], [1, a, a + ph.length * 4, hz, 0.8]));
+  jt._free(a);
+  if (!size) return null;
+  const from = jt._voice_data() >> 2;
+  return { x: resample(Float64Array.from(jt.HEAPF32.subarray(from, from + size)), jt._voice_rate(1), RATE), head: open, moras: n };
+}
+
+/** 声の大きさのむらをならす */
+function even(x, power, floor = 0) {
+  const n = Math.floor(0.03 * RATE), sum = new Float64Array(x.length + n + 1);
+  for (let i = 0; i < x.length + n; i++) { const j = i - (n >> 1), v = j >= 0 && j < x.length ? x[j] : 0; sum[i + 1] = sum[i] + v * v; }
+  const env = Float64Array.from(x, (_, i) => Math.sqrt(Math.max(0, sum[i + n] - sum[i]) / n)), top = peak(env) || 1;
+  return x.map((v, i) => (env[i] > 0.012 * top ? v * Math.max(env[i] / top, 0.06) ** -power : v * floor));
+}
+
 // ───────────── ビート ─────────────
-function makeBeat(beats, beat, fight) {
+/** beats 拍ぶんの伴奏。hush の間は太鼓を減らして、動物の声に拍をまかせる */
+function makeBeat(beats, beat, fight, first, hush) {
   let seed = 7;
   const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const normal = () => Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd());
-  const out = new Float64Array(Math.floor((beats + 1.4) * beat * RATE)), TAU = 2 * Math.PI;
+  const out = new Float64Array(Math.floor((beats + 2.4) * beat * RATE)), TAU = 2 * Math.PI;
   const make = (sec, f) => Float64Array.from({ length: Math.floor(sec * RATE) }, (_, i) => f(i / RATE));
   const add = (at, s, gain) => { const i = Math.floor(at * beat * RATE); for (let k = 0; k < s.length && i + k < out.length; k++) out[i + k] += gain * s[k]; };
   const pluck = (hz, sec) => {                      // 弦をはじいた音（短い雑音を、弦の長さで繰り返しならす）
@@ -179,45 +194,54 @@ function makeBeat(beats, beat, fight) {
   let p1 = 0, p2 = 0, p3 = 0;
   const snare = make(0.18, (t) => { const v = normal(), d = v - p1; p1 = v; return (0.55 * d + 0.4 * Math.sin(TAU * 185 * t)) * Math.exp(-t * 24); });
   const hat = make(0.05, (t) => { const v = normal(), d = v - p2, e = d - p3; p2 = v; p3 = d; return e * Math.exp(-t * 95); });
+  const pad = (notes, sec) => make(sec, (t) => notes.reduce((s, f) => s + Math.sin(TAU * f * t) + 0.35 * Math.sin(TAU * 2.003 * f * t), 0) * Math.min(1, t * 6) * Math.min(1, (sec - t) * 6));      // うしろで伸びる、やわらかい音
   const chords = [[[110, 164.8, 196, 261.6], 55], [[146.8, 174.6, 220, 261.6], 73.4]];      // Am7 と Dm7
-  const late = 0.06;                                // 裏の音をわずかに遅らせて、ゆったりした乗りにする
-  for (let bar = 0; bar < beats; bar += 4) {
-    const [notes, low] = chords[(bar / 4) % 2];
-    for (const at of fight ? [0, 0.75, 2, 2.5] : [0, 2.5]) add(bar + at, kick, 0.8);
-    for (const at of [1, 3]) add(bar + at, snare, fight ? 0.42 : 0.3);
-    for (let q = 0; q < (fight ? 16 : 8); q++) add(bar + q * (fight ? 0.25 : 0.5) + (q % 2 ? late : 0), hat, q % 2 ? 0.05 : 0.08);
-    for (const [at, pick] of [[0, [0, 1, 2, 3]], [1.5, [1, 2, 3]], [2.5, [0, 2, 3]], [3.5, [2, 3]]]) pick.forEach((n, j) => add(bar + at + j * 0.03, pluck(notes[n], beat * 1.3), 0.2));
-    for (const at of [0, 2.5]) add(bar + at, make(beat * 1.1, (t) => Math.tanh(1.4 * Math.sin(TAU * low * t)) * Math.min(1, t * 200) * Math.exp(-t * 2.6)), 0.3);
+  const late = 0.04;                                // 裏の音をわずかに遅らせて、ゆったりした乗りにする
+  for (let q = 0; q < first * 2; q++) add(q / 2, hat, 0.06);
+  for (let bar = first, n = 0; bar < beats; bar += 4, n++) {
+    const [notes, low] = chords[n % 2], quiet = bar >= hush[0] && bar < hush[1];
+    if (!quiet) for (const at of fight ? [0, 0.75, 2, 2.5] : [0, 1.75, 2.5]) add(bar + at, kick, at === 1.75 ? 0.45 : 0.75); else add(bar, kick, 0.6);
+    if (!quiet) for (const at of [1, 3]) add(bar + at, snare, fight ? 0.38 : 0.26);
+    for (let q = 0; q < 16; q++) if (fight || q % 2 === 0 || !quiet) add(bar + q * 0.25 + (q % 2 ? late : 0), hat, (q % 4 === 2 ? 0.075 : q % 2 ? 0.028 : 0.05) * (quiet ? 0.7 : 1));
+    add(bar, pad(notes.slice(1), 4 * beat), 0.028);
+    for (const [at, pick] of quiet ? [[0, [0, 1, 2, 3]]] : [[0, [0, 1, 2, 3]], [1.5, [1, 2, 3]], [2.5, [0, 2, 3]], [3.5, [2, 3]]]) pick.forEach((m, j) => add(bar + at + j * 0.035, pluck(notes[m], beat * 1.7), 0.16));
+    for (const at of quiet ? [0] : [0, 2.5]) add(bar + at, make(beat * 1.4, (t) => Math.tanh(1.3 * Math.sin(TAU * low * t)) * Math.min(1, t * 120) * Math.exp(-t * 2.4)), 0.28);
   }
-  add(beats, kick, 0.9);
-  if (fight) add(beats, make(1.5, (t) => [523, 784, 1318, 1760].reduce((s, f) => s + Math.sin(TAU * f * t), 0) * Math.exp(-t * 3)), 0.1);      // 最後はゴング
-  else [110, 164.8, 196, 261.6, 329.6].forEach((n, j) => add(beats + j * 0.05, pluck(n, 1.6), 0.24));
+  add(beats, kick, 0.8);
+  if (fight) add(beats, make(1.4, (t) => [523, 784, 1318, 1760].reduce((s, f) => s + Math.sin(TAU * f * t), 0) * Math.exp(-t * 3)), 0.09);      // 最後はゴング
+  else [110, 164.8, 196, 261.6, 329.6].forEach((n, j) => add(beats + j * 0.06, pluck(n, 1.4), 0.2));
   return out;
 }
 
-/** 歌詞を声にしてビートに乗せる */
-async function makeRap({ lines, fight }) {
-  const beat = 60 / 80, intro = 1, slot = 2, grid = (beat / 4) * RATE;       // 前奏1拍、1フレーズ2拍、1音は16分音符が目安
-  const clips = [];
-  for (const l of lines) clips.push(await speak(l, 1));
-  const track = makeBeat(intro + slot * lines.length, beat, fight), song = new Float64Array(track.length), cues = [];
-  clips.forEach((raw, i) => {
-    const start = (intro + slot * i) * beat;
-    cues.push(start);
-    const x = trim(raw), top = peak(x);
-    if (x.length < 4000) return;
-    for (let k = 0; k < x.length; k++) x[k] /= top;
-    const size = Math.floor(Math.min(Math.round((x.length * 1.12) / grid) * grid, (4 * slot - 0.5) * grid)), end = i % 2 ? -1 : 1.5;      // 語尾を、上げる・下げるの交互にする
-    const lift = (p) => (fight ? 2 : 1) * (0.8 - p) + (p > 0.72 ? end : 0);
-    const c = revoice(x, onGrid(x, Math.max(size, Math.floor(4 * grid)), grid), VOICE_HZ * (fight ? 1.12 : 1), 0.55, lift);
-    const m = Math.max(1e-6, peak(c)), fade = Math.min(c.length >> 1, 260);
-    for (let k = 0; k < c.length; k++) c[k] = Math.tanh((1.7 * c[k]) / m) * 0.66 * Math.min(1, k / (fade - 1), (c.length - 1 - k) / (fade - 1));
-    const a = Math.floor(start * RATE), tail = Math.floor(c.length * 0.62), e = a + Math.floor(tail + 3 * grid);
-    for (let k = 0; k < c.length && a + k < song.length; k++) song[a + k] += c[k];
-    for (let k = tail; k < c.length && e + k - tail < song.length; k++) song[e + k - tail] += c[k] * 0.1;      // 韻を踏む語尾にだけ、小さなやまびこを付ける
-  });
-  const fade = Math.floor(0.5 * beat * RATE), audio = new Float32Array(track.length);
-  for (let k = 0; k < audio.length; k++) audio[k] = Math.tanh(0.55 * track[k] * Math.min(1, (audio.length - 1 - k) / (fade - 1)) + 1.1 * song[k]) * 0.85;
+/** 歌詞を声にして、ビートに乗せる。文1・文2・鳴き声・文3・文4 の順。cries は { cat, dog }（{ audio, rate }） */
+async function makeRap({ lines, fight, cries }) {
+  const beat = 60 / TEMPO, first = 2, order = [0, 1, null, 2, 3], total = first + 4 * order.length, tick = beat / 4;
+  const track = makeBeat(total, beat, fight, first, [first + 8, first + 12]), voice = new Float64Array(track.length), pets = new Float64Array(track.length), cues = [];
+  const put = (to, x, at, gain) => { const a = Math.round(at * RATE); for (let k = Math.max(0, -a); k < x.length && a + k < to.length; k++) to[a + k] += gain * x[k]; };
+  for (const [i, l] of order.entries()) {
+    const at = (first + 4 * i) * beat;
+    cues.push(at);
+    if (l === null) continue;
+    const r = await flow(lines[l], tick, { hz: VOICE_HZ * (fight ? 1.12 : 1), end: l % 2 ? -1.5 : 1.5, push: fight ? 1.3 : 0.8 });
+    if (!r) continue;
+    let x = even(equalize(r.x, [[60, -24], [100, 0], [700, 0], [2800, 3], [7000, 1.5], [12000, -2]]), 0.3, 0.3);
+    const m = peak(x) || 1;
+    x = x.map((v) => Math.tanh((1.25 * v) / m) * 0.78);
+    put(voice, x, at - r.head, 1);
+    const tail = x.slice(Math.floor(x.length * 0.66));      // うしろが空く文の語尾にだけ、小さなやまびこを付ける
+    if (l % 2) put(voice, tail, at - r.head + (x.length - tail.length) / RATE + 3 * tick, 0.1);
+  }
+  const cry = (c) => { if (!c) return null; const x = resample(trim(Float64Array.from(c.audio)), c.rate, RATE).slice(0, Math.floor(1.05 * RATE)), m = peak(x) || 1, n = Math.min(x.length >> 1, 1500); return x.map((v, k) => (v / m) * Math.min(1, (x.length - 1 - k) / n)); };
+  const cat = cry(cries?.cat), dog = cry(cries?.dog), hit = (x, at, gain) => x && put(pets, x, at * beat, gain);
+  hit(dog, 0, 0.42); hit(dog, 1, 0.42);              // はじまりの合図
+  const b = first + 8;
+  hit(cat, b, 0.62); hit(dog, b + 2, 0.5); hit(dog, b + 2.75, 0.42); hit(cat ?? dog, b + 3.25, 0.3);      // 真ん中の、ニャー・ワンワン
+  hit(cat, total, 0.5); hit(dog, total + 1.5, 0.42);      // 締め
+  // 声の少しうしろに、小さな部屋の響きを付けてなじませる
+  const wet = new Float64Array(track.length);
+  for (const [ms, g] of [[23, 0.09], [37, 0.075], [53, 0.06], [71, 0.045], [97, 0.03]]) { const d = Math.floor((ms / 1000) * RATE); for (let k = d; k < wet.length; k++) wet[k] += g * (voice[k - d] + 0.8 * pets[k - d]); }
+  const fade = Math.floor(0.9 * beat * RATE), audio = new Float32Array(track.length);
+  for (let k = 0; k < audio.length; k++) audio[k] = Math.tanh(0.5 * track[k] * Math.min(1, (audio.length - 1 - k) / fade) + 0.95 * voice[k] + 0.9 * pets[k] + wet[k]) * 0.9;
   return { audio, rate: RATE, cues, beat };
 }
 
@@ -253,10 +277,7 @@ async function talkVoice({ text, kind }) {
     x = revoice(x, [[0, 0], [x.length, x.length]], (v.length ? median(v) : who ? 118 : 215) * 2 ** (tone / 12), 1, () => 0);
   }
   x = equalize(x, [[70, -24], [110, 0], [900, 0], [2800, 4], [6000, 2], [12000, 0]]);
-  const n = Math.floor(0.03 * RATE), sum = new Float64Array(x.length + n + 1);      // 小さい音を持ち上げて、大きさをそろえる
-  for (let i = 0; i < x.length + n; i++) { const j = i - (n >> 1), v = j >= 0 && j < x.length ? x[j] : 0; sum[i + 1] = sum[i] + v * v; }
-  const env = Float64Array.from(x, (_, i) => Math.sqrt(Math.max(0, sum[i + n] - sum[i]) / n)), top = peak(env) || 1;
-  x = x.map((v, i) => (env[i] > 0.012 * top ? v * Math.max(env[i] / top, 0.06) ** -0.45 : 0));
+  x = even(x, 0.45);                                // 小さい音を持ち上げて、大きさをそろえる
   const m = peak(x); x = x.map((v) => Math.tanh((2 * v) / m));
   const m2 = 0.95 / peak(x), bell = Math.floor(0.42 * RATE), audio = new Float32Array(bell + x.length + Math.floor(0.1 * RATE));
   for (let i = 0; i < bell; i++) for (const [f, d] of [[880, 0], [1174.7, 0.11]]) { const t = Math.max(i / RATE - d, 0); audio[i] += 0.22 * Math.sin(2 * Math.PI * f * t) * Math.exp(-t * 13) * Math.min(1, t * 400); }

@@ -1,13 +1,13 @@
 // ポチたま会話 — 画面と、全体の流れ
 // 声・文字・写真は、この端末のブラウザの中だけに残る。外とつながるのは、利用者が「送る」を押したときと、
 // SNS の人の公開の投稿を読むとき（sns.js に書いた公式の API だけ）。会話の内容は送らない。
-import { COLORS, AVOID } from "./data.js?v=15";
-import { T, english, setUi, tx } from "./i18n.js?v=15";
-import { SERVICES, goodUser, readAccount, readNewest, readSns } from "./sns.js?v=15";
-import { BLOCK, Guests, Loudness, Segmenter, callName, closeness, defaultTitle, ease, glue, isCalled, isChat, isJa, isQuestion, isReply, isSmallFix, makeTitle, phrases, pickEmoji, plainPosts, postMark, rapWords, readXArchive, readXText, rms, showFix, spoken, to16k } from "./lib.js?v=15";
+import { COLORS, AVOID } from "./data.js?v=16";
+import { T, english, setUi, tx } from "./i18n.js?v=16";
+import { SERVICES, goodUser, readAccount, readNewest, readSns } from "./sns.js?v=16";
+import { BLOCK, Guests, Loudness, Segmenter, callName, closeness, defaultTitle, ease, glue, isCalled, isChat, isJa, isQuestion, isReply, isSmallFix, makeTitle, phrases, pickEmoji, plainPosts, postMark, rapWords, readXArchive, readXText, rms, showFix, spoken, to16k } from "./lib.js?v=16";
 
-const VERSION = 15;
-const ENROLL_SEC = 6, ENROLL_LIMIT = 40, JOIN_PAUSE = 1.2, JOIN_EVERY = 20, JOINS_IN_A_ROW = 3, RAP_VERSION = 2;
+const VERSION = 16;
+const ENROLL_SEC = 6, ENROLL_LIMIT = 40, JOIN_PAUSE = 1.2, JOIN_EVERY = 20, JOINS_IN_A_ROW = 3, RAP_VERSION = 3;
 const MINE = 0, BLUE = 1, WHITE = 6;
 const VOICES = { get f() { return T`女性`; }, get f2() { return T`女性・低め`; }, get m() { return T`男性`; }, get m2() { return T`男性・高め`; } };
 /** 動物: 名前、絵文字、鳴き声の文字、鳴きたくなる話 */
@@ -168,9 +168,9 @@ class Helper {
   ask(job, data = {}, move = []) { this.start(); return new Promise((ok, ng) => { this.wait.set(++this.n, [ok, ng]); const q = [{ id: this.n, job, ...data }, move]; if (this.queue) this.queue.push(q); else this.w.postMessage(...q); }); }
   stop() { this.w?.terminate(); this.w = null; for (const p of this.wait.values()) p[1](new Error(T`止めました`)); this.wait.clear(); }
 }
-const engine = new Helper("./engine.js?v=15", (p) => { S.progress = p.progress; if (p.net) S.fetching = true; refresh(); prepareBar(); });
+const engine = new Helper("./engine.js?v=16", (p) => { S.progress = p.progress; if (p.net) S.fetching = true; refresh(); prepareBar(); });
 let loadNews = "";                                   // 声の部品を受け取っている間のお知らせ。済んだら消す
-const voicer = new Helper("./voice.js?v=15", (p) => { if (p.progress < 1) say(loadNews = T`声の部品を受け取っています… ${Math.round(p.progress * 100)}%（はじめの1回だけ）`, [], 60); else if (S.news[0] === loadNews) quiet(); });
+const voicer = new Helper("./voice.js?v=16", (p) => { if (p.progress < 1) say(loadNews = T`声の部品を受け取っています… ${Math.round(p.progress * 100)}%（はじめの1回だけ）`, [], 60); else if (S.news[0] === loadNews) quiet(); });
 
 /** いまの状態 */
 const S = { mode: "check", progress: 0, fetching: false, recording: null, mic: null, pending: 0, levels: [0, 0, 0, 0, 0], silentSince: null, hearing: false,
@@ -448,7 +448,7 @@ async function openMic(onblock, onend) {
   const mic = { rate: 0, last: now(), close() { if (closed) return; closed = true; if (node) node.port.onmessage = null; from?.disconnect(); stream.getTracks().forEach((t) => { t.onended = null; t.stop(); }); session("playback"); } };
   const connect = async () => {
     const c = await openAudio();
-    if (!withMic.has(c)) { await c.audioWorklet.addModule("./mic.js?v=15"); withMic.add(c); }
+    if (!withMic.has(c)) { await c.audioWorklet.addModule("./mic.js?v=16"); withMic.add(c); }
     mic.rate = c.sampleRate;
     from = c.createMediaStreamSource(stream); node = new AudioWorkletNode(c, "mic", { numberOfOutputs: 0 });
     node.port.onmessage = ({ data }) => { mic.last = now(); came = true; onblock(data, mic.rate); };
@@ -637,10 +637,10 @@ const AI = {
     return r.pick > 0 && r.pick <= says.length ? r.pick - 1 : -1;
   },
   async rap(lines) {
-    const order = "友だちどうしの会話を、ラップ調で短く説明する歌詞を日本語で作ってください。フレーズは4つ（l1〜l4）で、ゆっくり語る口調にします。どれもひらがなにして8〜10音。言葉の切れ目に半角の空白を1つ入れ、4つとも最後の2音をそろえて韻を踏みます（例: はじまった、わらった、わかった）。n1〜n4 には、そのフレーズが説明している発言の番号を、会話の順に入れます。会話にないことは書きません。mood は、ふだんのおしゃべりなら fun。言い合いやけんかなら fight にして、スポーツの実況のように明るく歌い、どちらの味方もせず、悪口は書かず、最後は仲直りを応援します。暴力・いじめ・病気・死・別れなど、ふざけてはいけない内容なら grave にします。答えは JSON で返してください。";
+    const order = "友だちどうしの会話を、ラップ調で短く説明する歌詞を日本語で作ってください。文は4つ（l1〜l4）で、流れるように語る口調にします。どれもふつうの漢字かな交じりで、読むと14〜17音。まんなかの切れ目に半角の空白を1つ入れ、4つとも最後の2音をそろえて韻を踏みます（例: 始まった、広がった、変わった）。句読点と英字は使いません。n1〜n4 には、その文が説明している発言の番号を、会話の順に入れます。会話にないことは書きません。mood は、ふだんのおしゃべりなら fun。言い合いやけんかなら fight にして、スポーツの実況のように明るく歌い、どちらの味方もせず、悪口は書かず、最後は仲直りを応援します。暴力・いじめ・病気・死・別れなど、ふざけてはいけない内容なら grave にします。答えは JSON で返してください。";
     const g = await this.ask(order, lines.map((t, i) => `${i + 1}. ${t.slice(0, 120)}`).join("\n"), { mood: "string", l1: "string", n1: "integer", l2: "string", n2: "integer", l3: "string", n3: "integer", l4: "string", n4: "integer" });
     const found = [1, 2, 3, 4].map((i) => [g[`l${i}`].replace(/^[。、]+|[。、]+$/g, ""), Math.min(Math.max(g[`n${i}`] || 1, 1), lines.length) - 1]);
-    if (!["fun", "fight", "grave"].includes(g.mood) || !found.every(([t]) => t.length >= 4 && t.length <= 24)) throw new Error("歌詞の形が合いませんでした");
+    if (!["fun", "fight", "grave"].includes(g.mood) || !found.every(([t]) => t.length >= 7 && t.length <= 28)) throw new Error("歌詞の形が合いませんでした");
     return { mood: g.mood, lines: found };
   },
 };
@@ -913,15 +913,28 @@ async function startRap() {
     } catch { /* うまく作れなければ、決まった形の歌詞にする */ }
     rap ??= rapWords(said);
     if (rap.mood === "grave") { say(T`大切な話のようなので、今回はラップをお休みします。`); return; }
-    const song = await voicer.ask("rap", { lines: rap.lines.map(([s]) => s), fight: rap.mood === "fight" });
+    const song = await voicer.ask("rap", { lines: rap.lines.map(([s]) => s), fight: rap.mood === "fight", cries: { cat: rapCry("cat"), dog: rapCry("dog") } });
     t.rap = { v: RAP_VERSION, mood: rap.mood, count: said.length, lines: rap.lines }; saveTalk(t);
     quiet();
     if (page.kind === "talk" && page.talk === t && !S.recording) await playRap(t, rap, said, song);
   } catch (e) { say(T`ラップを作れませんでした（${e.message}）`, [], 20); }
   finally { S.composing = false; refresh(); }
 }
+/** ラップに入れる鳴き声。登録した犬や猫がいれば、その声にする */
+function rapCry(pet) {
+  const own = Object.values(voices).filter((v) => v.pet === pet && !v.house && criesOf(v).length), c = pickCry(own[0] ?? { house: true, pet }, true);
+  return c ? { audio: Float32Array.from(c.pcm, (v) => v / 32767), rate: c.rate } : null;
+}
+/** 吹き出しを大きくしたとき、画面の端で切れない大きさと位置にする */
+function fit(e) {
+  const b = e.querySelector(".bub"), line = e.querySelector(".line").getBoundingClientRect(), page = $("main").getBoundingClientRect(), mine = e.classList.contains("mine");
+  const left = mine ? page.left + 10 : line.left - 12, right = page.right - 10, w = b.offsetWidth, z = Math.min(1.15, Math.max(1, (right - left) / w));
+  e.style.setProperty("--z", z.toFixed(3));
+  e.style.setProperty("--dx", (mine ? Math.max(0, left + w * z - line.right) : Math.min(0, right - line.left - w * z)).toFixed(1) + "px");
+}
+/** 文1・文2・鳴き声・文3・文4 の順に、歌に合わせて見せる */
 async function playRap(t, rap, said, song) {
-  const words = rap.lines.map(([s]) => el("b", {}, s)), key = {};
+  const turns = [...rap.lines.slice(0, 2), ["🐱 ニャー　🐶 ワン ワン", -1], ...rap.lines.slice(2)], words = turns.map(([s, i]) => el(i < 0 ? "b.paws" : "b", {}, s)), key = {};
   const p = await play(song);
   S.rapping = key;
   sheet(el("div.lyrics", {}, el("span.small", {}, rap.mood === "fight" ? T`けんか実況ラップ` : T`ラップ解説`), words), el("div.row.mid", {}, btn(T`止める`, stopRap, "plain.s")));
@@ -930,12 +943,12 @@ async function playRap(t, rap, said, song) {
     if (S.rapping !== key) return;
     const at = p.time(), i = song.cues.filter((c) => at >= c - 0.12).length - 1;      // 歌い出しの少し前に、動き始める
     if (i >= 0) {
-      const e = rows.get(said[rap.lines[i][1]]);
+      const e = rows.get(said[turns[i][1]]);
       if (i !== shown) {
         shown = i;
         words.forEach((w, k) => w.classList.toggle("on", k === i));
         document.querySelectorAll(".m.sing").forEach((o) => o !== e && o.classList.remove("sing", "big"));
-        e?.classList.add("sing");
+        if (e) { fit(e); e.classList.add("sing"); }
         if (e) { const m = $("main"); m.scrollTo({ top: e.offsetTop - (m.clientHeight - e.offsetHeight) / 2, behavior: "smooth" }); }
       }
       e?.classList.toggle("big", Math.floor((Math.max(0, at) / song.beat) * 2) % 2 === 0);

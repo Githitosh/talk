@@ -1,6 +1,6 @@
 // ポチたま会話 — 言葉の処理（絵文字・題名・X の文章の読み取り・歌詞）と、発言の区切り
-import { ADS, AVOID_EN, CHATTY, DULL, DULL_EN, EMOJI, EMOJI_EN, FEEL, FIGHT, FIGHT_EN, GRAVE, KINDS, THINGS } from "./data.js?v=15";
-import { T, english } from "./i18n.js?v=15";
+import { ADS, AVOID_EN, CHATTY, DULL, DULL_EN, EMOJI, EMOJI_EN, FEEL, FIGHT, FIGHT_EN, GRAVE, KINDS, THINGS } from "./data.js?v=16";
+import { T, english } from "./i18n.js?v=16";
 
 const nfkc = (s) => s.normalize("NFKC");
 const uniq = (a) => [...new Set(a)];
@@ -369,7 +369,7 @@ export async function readXArchive(file) {
 }
 
 // ───────────── ラップの歌詞 ─────────────
-/** 会話に出てきた言葉と名前を、語るような短い文に当てはめて韻を踏む。lines は [フレーズ, 発言の番号] */
+/** 会話に出てきた言葉と名前を、1小節で言える文（15音くらい）に当てはめ、語尾で韻を踏む。lines は [フレーズ, 発言の番号] */
 export function rapWords(said) {
   const texts = said.map((m) => m.text), all = texts.join("");
   if (GRAVE.some((w) => all.includes(w))) return { mood: "grave", lines: [] };
@@ -379,10 +379,10 @@ export function rapWords(said) {
   if (hot.length >= 2) {
     const reply = hot.find((i) => said[i].name !== said[hot[0]].name) ?? hot[hot.length - 1];
     const peace = texts.slice(-3).some((t) => ["ごめん", "ありがと", "許す", "ゆるす", "仲直り"].some((w) => t.includes(w)));
-    return { mood: "fight", lines: [[`${first}で もめだした`, where(first)], [`${said[hot[0]].name}が 攻めだした`, hot[0]], [`${said[reply].name}も 言いだした`, reply], [peace ? "なかよく 笑いだした" : "ラップが 止めだした", last]] };
+    return { mood: "fight", lines: [[words[0] ? `きっかけは${first} いきなりもめだした` : "なにかのはずみで いきなりもめだした", where(first)], [`まずは${said[hot[0]].name}が 強気に攻めだした`, hot[0]], [`負けずに${said[reply].name}も 言い返しだした`, reply], [peace ? "最後はなかよく みんなで笑いだした" : "あわててラップが 止めに走りだした", last]] };
   }
   let star = said.findIndex((m) => m.liked);
   if (star < 0) star = said.reduce((a, m, i) => { const v = (k) => [...pickEmoji(said[k].text)].length * 1000 + said[k].text.length; return v(i) > v(a) ? i : a; }, 0);
   const people = new Set(said.map((m) => m.name)).size;
-  return { mood: "fun", lines: [[`${first}で 始まった`, where(first)], [second ? `${second}で 笑った` : people === 2 ? "ふたりで 笑った" : "みんなで 笑った", second ? where(second) : said.length >> 1], [`${said[star].name}が 語った`, star], ["いい日だと わかった", last]] };
+  return { mood: "fun", lines: [[!words[0] ? "この日の話は ゆっくり始まった" : first.length > 7 ? `話は${first}から始まった` : `この日の話は ${first}から始まった`, where(first)], [second ? `気づけば話が ${second}へ広がった` : `気づけば${people === 2 ? "ふたり" : "みんな"}で すっかり盛り上がった`, second ? where(second) : said.length >> 1], [`そこで${said[star].name}が ひとこと語った`, star], ["いつもの時間が 思い出に変わった", last]] };
 }

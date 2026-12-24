@@ -1,12 +1,12 @@
 // ポチたま会話 — 画面と、全体の流れ
 // 声・文字・写真は、この端末のブラウザの中だけに残る。外とつながるのは、利用者が「送る」を押したときと、
 // SNS の人の公開の投稿を読むとき（sns.js に書いた公式の API だけ）。会話の内容は送らない。
-import { COLORS, AVOID } from "./data.js?v=10";
-import { T, english, setUi, tx } from "./i18n.js?v=10";
-import { SERVICES, goodUser, readAccount, readSns } from "./sns.js?v=10";
-import { BLOCK, Guests, Loudness, Segmenter, callName, closeness, defaultTitle, ease, glue, isCalled, isJa, isReply, isSmallFix, makeTitle, phrases, pickEmoji, plainPosts, postMark, rapWords, readXArchive, readXText, rms, showFix, to16k } from "./lib.js?v=10";
+import { COLORS, AVOID } from "./data.js?v=11";
+import { T, english, setUi, tx } from "./i18n.js?v=11";
+import { SERVICES, goodUser, readAccount, readNewest, readSns } from "./sns.js?v=11";
+import { BLOCK, Guests, Loudness, Segmenter, callName, closeness, defaultTitle, ease, glue, isCalled, isJa, isReply, isSmallFix, makeTitle, phrases, pickEmoji, plainPosts, postMark, rapWords, readXArchive, readXText, rms, showFix, spoken, to16k } from "./lib.js?v=11";
 
-const VERSION = 10;
+const VERSION = 11;
 const ENROLL_SEC = 6, ENROLL_LIMIT = 40, JOIN_PAUSE = 1.2, JOIN_EVERY = 20, JOINS_IN_A_ROW = 3, RAP_VERSION = 2;
 const MINE = 0, BLUE = 1, WHITE = 6;
 const VOICES = { get f() { return T`女性`; }, get f2() { return T`女性・低め`; }, get m() { return T`男性`; }, get m2() { return T`男性・高め`; } };
@@ -168,9 +168,9 @@ class Helper {
   ask(job, data = {}, move = []) { this.start(); return new Promise((ok, ng) => { this.wait.set(++this.n, [ok, ng]); const q = [{ id: this.n, job, ...data }, move]; if (this.queue) this.queue.push(q); else this.w.postMessage(...q); }); }
   stop() { this.w?.terminate(); this.w = null; for (const p of this.wait.values()) p[1](new Error(T`止めました`)); this.wait.clear(); }
 }
-const engine = new Helper("./engine.js?v=10", (p) => { S.progress = p.progress; if (p.net) S.fetching = true; refresh(); prepareBar(); });
+const engine = new Helper("./engine.js?v=11", (p) => { S.progress = p.progress; if (p.net) S.fetching = true; refresh(); prepareBar(); });
 let loadNews = "";                                   // 声の部品を受け取っている間のお知らせ。済んだら消す
-const voicer = new Helper("./voice.js?v=10", (p) => { if (p.progress < 1) say(loadNews = T`声の部品を受け取っています… ${Math.round(p.progress * 100)}%（はじめの1回だけ）`, [], 60); else if (S.news[0] === loadNews) quiet(); });
+const voicer = new Helper("./voice.js?v=11", (p) => { if (p.progress < 1) say(loadNews = T`声の部品を受け取っています… ${Math.round(p.progress * 100)}%（はじめの1回だけ）`, [], 60); else if (S.news[0] === loadNews) quiet(); });
 
 /** いまの状態 */
 const S = { mode: "check", progress: 0, fetching: false, recording: null, mic: null, pending: 0, levels: [0, 0, 0, 0, 0], silentSince: null, hearing: false,
@@ -304,6 +304,7 @@ function askText(title, text, done, long = true) {
 function go(to, push = true) {
   if (S.rapping) stopRap();
   closeSheet();
+  if (to.kind === "talk" && push && joinedSns().length) openAudio().catch(() => {});      // 新しい投稿を声に出せるように、押した直後に許可をもらう
   page = to;
   if (push) history.pushState({ kind: to.kind, id: to.talk?.id }, "");
   draw();
@@ -380,7 +381,7 @@ function removeTalk(t) {
   }]]);
 }
 
-const footOf = (m) => (m.kind === "topic" ? T`${(SERVICES[m.service] ?? SERVICES.x).name} の投稿から　${posted(m.posted)}` : m.kind === "animal" ? (m.house ? T`アプリの声` : T`登録した声`) : "");
+const footOf = (m) => (m.kind === "topic" ? (m.fresh ? T`${(SERVICES[m.service] ?? SERVICES.x).name} の新しい投稿` : T`${(SERVICES[m.service] ?? SERVICES.x).name} の投稿から　${posted(m.posted)}`) : m.kind === "animal" ? (m.house ? T`アプリの声` : T`登録した声`) : "");
 const petShown = (name, house) => (house && english() ? { ポチ: "Pochi", たま: "Tama" }[name] ?? name : name);
 const nameShown = (m) => (m.guest ? (m.pet ? PETS[m.pet][0] : T`${m.guest}さん`) : petShown(m.name, m.house));
 const faceKey = (m) => (m.kind === "topic" ? `@${m.user}` : m.name);
@@ -448,7 +449,7 @@ async function openMic(onblock, onend) {
   const mic = { rate: 0, last: now(), close() { if (closed) return; closed = true; if (node) node.port.onmessage = null; from?.disconnect(); stream.getTracks().forEach((t) => { t.onended = null; t.stop(); }); session("playback"); } };
   const connect = async () => {
     const c = await openAudio();
-    if (!withMic.has(c)) { await c.audioWorklet.addModule("./mic.js?v=10"); withMic.add(c); }
+    if (!withMic.has(c)) { await c.audioWorklet.addModule("./mic.js?v=11"); withMic.add(c); }
     mic.rate = c.sampleRate;
     from = c.createMediaStreamSource(stream); node = new AudioWorkletNode(c, "mic", { numberOfOutputs: 0 });
     node.port.onmessage = ({ data }) => { mic.last = now(); came = true; onblock(data, mic.rate); };
@@ -768,7 +769,7 @@ async function freshen() {
   for (const p of joinedSns()) {
     if (p.service === "x" || Date.now() - (p.loaded ?? 0) < 6 * HOUR || !navigator.onLine) continue;
     p.loaded = Date.now();
-    try { addPosts(p, (await readSns(p.service, p.user, false)).posts); saveSns(); } catch { /* 読めなければ、前の投稿で話す */ }
+    try { const r = await readSns(p.service, p.user); addPosts(p, r.posts); p.id = r.id; saveSns(); } catch { /* 読めなければ、前の投稿で話す */ }
   }
 }
 /** 声の部品を先に開いておく。英語の声は、ボタンを押した直後に1度使っておかないと鳴らない端末がある */
@@ -781,7 +782,43 @@ function toggleSns(p) {
   p.join = !p.join; saveSns(); drawPets();
   if (!p.join) { if (S.prepared?.who === p) S.prepared = null; say(T`${nameOf(p)}さんが会話から抜けました。`, [], 5); return; }
   readyVoice(); freshen();
-  say(T`${nameOf(p)}さんが入りました。話に合う投稿があると、その言葉で話します。`, [[T`今すぐ`, () => chimeIn({ forced: true, people: [p] })]]);
+  say(p.service === "x" ? T`${nameOf(p)}さんが入りました。話に合う投稿があると、その言葉で話します。` : T`${nameOf(p)}さんが入りました。話に合う投稿や、新しい投稿を話します。`, [[T`今すぐ`, () => chimeIn({ forced: true, people: [p] })]]);
+}
+
+/** 録音中と、会話の画面を出している間は、入っている人の新しい投稿がないかを1分ごとに確かめる。あれば、その人がそのまま話す */
+const news = { from: 0, next: 0, asking: false, list: [] };
+async function watchPosts() {
+  const on = (S.recording || page.kind === "talk") && document.visibilityState === "visible", people = joinedSns().filter((p) => p.service !== "x");
+  if (!on) { news.from = 0; news.list = []; return; }
+  if (!news.from) { news.from = Date.now(); news.next = 0; }
+  if (!people.length || news.asking || now() < news.next || !navigator.onLine) return;
+  news.asking = true;
+  let wait = 60;
+  for (const p of people) {
+    try {
+      const posts = await readNewest(p), had = new Set(p.posts.map((q) => q.text)), fresh = posts.filter((q) => q.at > Math.max(news.from - 60e3, p.heard ?? 0) && !had.has(q.text)).sort((x, y) => x.at - y.at);
+      if (!fresh.length) continue;
+      p.heard = fresh.at(-1).at; addPosts(p, fresh.toReversed()); saveSns();
+      if (p.join && news.from) news.list.push(...fresh.map((post) => ({ who: p, post })));
+    } catch { wait = 300; }                          // 混み合っているときや通信が切れたときは、間をあける
+  }
+  news.next = now() + wait; news.asking = false;
+}
+/** 届いた投稿を、その人の発言として会話に入れる。話している人をさえぎらない */
+async function sayNews() {
+  if (!news.list.length || busy() || S.choosing || S.prepared || S.rapping || S.composing || S.hearing || (S.recording && (S.pending || now() - S.lastVoice < 0.8))) return;
+  const { who, post } = news.list.shift(), words = spoken(post.text, 200), lang = isJa(words) ? "ja" : "en", talk = S.recording ?? page.talk;
+  if (!talk || !who.join || config.avoid.some((w) => post.text.includes(w))) return;
+  S.choosing = true;
+  try {
+    const aloud = words && (S.recording || ear?.state === "running");      // 画面に触れる前は、音を出せない端末がある
+    const voice = !aloud ? null : lang === "ja" ? await voicer.ask("talk", { text: words.replace(/(?<![。！？!?…])$/, "。"), kind: who.voice }) : { words, kind: who.voice };
+    for (let i = 0; i < 100 && S.recording && (S.hearing || now() - S.lastVoice < 0.6); i++) await sleep(200);
+    if (S.recording !== talk && !(page.kind === "talk" && page.talk === talk)) return;      // 待つ間に、会話が終わった
+    S.prepared = { talk, who, post, text: post.text, lang, mark: postMark(post), voice, fresh: true };
+    await enter();
+  } catch (e) { say(T`声を作れませんでした（${e.message}）`, [], 30); }
+  finally { S.choosing = false; }
 }
 
 /** 録音中に、SNS の人が口を開く頃合いかを調べる。話している人をさえぎらない */
@@ -829,16 +866,16 @@ async function chimeIn({ forced = false, people = joinedSns(), match = false, ca
 }
 /** 用意した声を出し、同時に会話にも載せる */
 async function enter() {
-  const { talk, who, post, text, lang, mark, voice } = S.prepared;
+  const { talk, who, post, text, lang, mark, voice, fresh = false } = S.prepared;
   S.prepared = null;
   let p;
-  try { p = voice.words ? sayEn(voice) : await play(voice); } catch (e) { say(T`声を出せませんでした（${e.message}）`, [], 30); return; }
-  config.used = [...config.used, mark].slice(-1000); saveConfig();
+  try { p = !voice ? { silent: true, ended: sleep(300) } : voice.words ? sayEn(voice) : await play(voice); } catch (e) { say(T`声を出せませんでした（${e.message}）`, [], 30); return; }
+  config.used = [...config.used, mark, ...(fresh ? cutsOf(post).map((c) => c.mark) : [])].slice(-1000); saveConfig();
   S.joinsInARow++;
-  say(p.silent ? T`この端末には英語の声が入っていないので、文字だけで入ります。` : T`${nameOf(who)}さんが話しています`, p.silent ? [] : [[T`止める`, stopSound]], p.silent ? 6 : 90);
-  if (talk && !gone.has(talk) && (talk === S.recording || liveOf(talk).length)) {
+  if (voice || !p.silent) say(p.silent ? T`この端末には英語の声が入っていないので、文字だけで入ります。` : T`${nameOf(who)}さんが話しています`, p.silent ? [] : [[T`止める`, stopSound]], p.silent ? 6 : 90);
+  if (talk && !gone.has(talk) && (talk === S.recording || (liveOf(talk).length && Date.now() - talk.messages.at(-1).time < 12 * HOUR))) {      // 前の日の会話には、書き足さない
     if (!talks.includes(talk)) talks.push(talk);
-    const m = { name: who.name, text, time: Date.now(), color: WHITE, sure: true, lang, liked: false, before: "", kind: "topic", service: who.service, user: who.user, posted: post.date };
+    const m = { name: who.name, text, time: Date.now(), color: WHITE, sure: true, lang, liked: false, before: "", kind: "topic", service: who.service, user: who.user, posted: post.date, ...(fresh ? { fresh: true } : {}) };
     talk.messages.push(m); saveTalk(talk); added(talk, m);
     S.unanswered = [{ text, by: who }];              // ほかの SNS の人が、続けて話せるように
   }
@@ -1025,7 +1062,7 @@ function drawFav() {
       el("div.people", {}, all.filter(([, v]) => !v.pet).map(([n, v]) => person(n, n, v.color, v.color === MINE ? T`自分` : "", () => editPerson(n))), tile(plusMark(), T`声を登録`, () => addVoice()))),
     set(el("h2", {}, T`動物`), el("p.small", {}, T`返事に、声で答えます。`),
       el("div.people", {}, all.filter(([, v]) => v.pet).sort(([, a], [, b]) => (b.house ? 1 : 0) - (a.house ? 1 : 0)).map(([n, v]) => person(petShown(n, v.house), n, v.color, v.join ? T`参加中` : "", () => editPet(n), v.pet)), tile(plusMark(), T`動物を登録`, () => addVoice("dog")))),
-    set(el("h2", {}, T`X・SNS の人`), el("p.small", {}, T`その場にいなくても、投稿の言葉で会話に加わります。食べ物の話になったら、食べ物の投稿から一言、という具合です。`),
+    set(el("h2", {}, T`X・SNS の人`), el("p.small", {}, T`その場にいなくても、投稿の言葉で会話に加わります。食べ物の話になったら、食べ物の投稿から一言、という具合です。録音中に新しい投稿があれば、そのまま話します（X を除く）。`),
       el("div.people", {}, xPeople.map((p) => person(p.name, `@${p.user}`, WHITE, p.join ? T`参加中` : SERVICES[p.service].name, () => editSns(p))), tile(el("span", { style: "font-size:.42em; margin:0; font-weight:700" }, "X"), T`X から登録`, () => addSns("x")), tile(plusMark(), T`ほかの SNS`, () => addSns("bluesky"))),
       xPeople.length ? [el("p.small", {}, T`会話が止まったら、話し始めるまで`), el("div.row", { style: "margin:8px 0 12px" }, wait.map(([s, t]) => btn(t, () => { config.topicWait = s; saveConfig(); drawFav(); }, config.topicWait === s ? "s" : "plain.s"))),
         el("div.row", {}, btn(T`話さない言葉`, () => askText(T`話さない言葉（この言葉を含む投稿は話しません）`, config.avoid.join(T`、`), (v) => { config.avoid = v.split(/[、,\s]+/).filter(Boolean); saveConfig(); }), "plain.s"))] : ""),
@@ -1044,7 +1081,7 @@ function drawSettings() {
     set(el("h2", {}, T`記録の持ち運び`), el("p.small", {}, T`記録は、このブラウザの中だけにあります。機種を変えるときや、念のための控えに使います。書き出したファイルには、会話と声の特徴が入っています。`),
       el("div.row", { style: "margin-top:10px" }, btn(T`書き出す`, exportAll, "plain.s"), btn(T`読み込む`, importAll, "plain.s"))),
     set(el("h2", {}, T`このアプリについて`), el("p.small", {}, T`声の聞き取り・話した人の判別・声づくりは、すべてこの端末の中で行います。会話の音や文字を、外へ送りません。`),
-      el("p.small", { style: "margin-top:8px" }, T`SNS の人を登録したときだけ、その人の公開の投稿を読むために、Bluesky・mastodon.social・misskey.io のうち選んだサービスの、無料の公式の窓口につなぎます。会話に入れている間は、録音を始めるときに新しい投稿も読み直します（6時間に1回まで）。`),
+      el("p.small", { style: "margin-top:8px" }, T`SNS の人を登録したときだけ、その人の公開の投稿を読むために、Bluesky・mastodon.social・misskey.io のうち選んだサービスの、無料の公式の窓口につなぎます。会話に入れている間は、録音中と会話の画面を開いている間だけ、1分ごとに新しい投稿がないか確かめます。`),
       el("p.small", { style: "margin-top:8px" }, T`使っているもの: ポチの声（plingativator さんの「dogbarks.wav」、CC BY 3.0、低く加工）、たまの声（CC0）、Whisper（MIT）、WeSpeaker の話者モデル（CC BY 4.0、VoxCeleb で学習）、CED-Tiny（鳴き声の聞き分け、Apache 2.0）、ONNX Runtime Web（MIT）、Open JTalk・hts_engine_API（修正 BSD）、声「Mei」「nitech_jp_atr503_m001」（CC BY 3.0）。くわしくは `, el("a", { href: "LICENSES.txt", target: "_blank", rel: "noopener" }, "LICENSES"), T`。　（版 ${VERSION}）`)),
   ]);
 }
@@ -1446,14 +1483,14 @@ function addSns(service = "x", d = {}) {
         el("div.row", { style: "margin:10px 0" }, btn(T`X で開く`, () => { let u = ""; try { u = readAccount(user.value).user; } catch { /* まだ入れていない */ } window.open(u ? SERVICES.x.page(u) : "https://x.com/explore", "_blank", "noopener"); }, "plain.s"), btn(T`貼り付け`, paste, "s"), btn(T`自分のデータから`, archive, "plain.s")), text],
     info, box, !auto ? el("p.small", { style: "margin-top:8px" }, T`X の投稿を自動で読む公式の方法は有料なので、使っていません。`) : "",
     el("div.row.end", {}, btn(T`やめる`, closeSheet, "plain"), done));
-  paint(auto && d.posts.length && !d.image ? T`アイコンは読み込めませんでした。「＋」を押すと、写真から選べます。` : "");
+  paint(auto && d.posts.length && !d.image ? T`アイコンは読み込めませんでした（${d.why}）。「＋」を押すと、写真から選べます。` : "");
 }
 /** 登録する。同じ人なら、投稿を足す */
 function keepSns(d) {
   let p = findSns(d.service, d.user);
   if (p) { p.name = d.name || p.name; addPosts(p, d.posts); }
   else { const used = (k) => xPeople.filter((o) => o.voice === k).length; p = { service: d.service, user: d.user, name: d.name || d.user, posts: d.posts.slice(0, MAX_POSTS), voice: Object.keys(VOICES).reduce((a, b) => (used(b) < used(a) ? b : a)) }; xPeople.push(p); }      // 人ごとに違う声にする
-  p.join = true; p.loaded = d.loaded ?? p.loaded ?? 0;
+  p.join = true; p.loaded = d.loaded ?? p.loaded ?? 0; if (d.id) p.id = d.id;
   if (d.image) { faces[`@${p.user}`] = d.image; saveFaces(); }
   saveSns(); closeSheet(); readyVoice();
   tellNote(T`「${p.name}」さんを登録しました。録音中に、話に合う投稿があると、その言葉で会話に加わります。`);
@@ -1484,7 +1521,7 @@ function importAll() {
       if (d.app !== "oshaberi" || !Array.isArray(d.talks)) throw new Error(T`このアプリで書き出したファイルではありません`);
       const text = (v) => String(v ?? ""), num = (v, o) => (Number.isFinite(v) ? v : o), pic = (v) => typeof v === "string" && /^data:image\/(jpeg|png);base64,[\w+/=]+$/.test(v), have = new Set(talks.map((t) => t.id));
       const fresh = d.talks.filter((t) => t?.id && !have.has(t.id) && Array.isArray(t.messages) && t.messages.length).map((t) => ({ id: text(t.id), title: text(t.title), by: text(t.by), free: !!t.free, rap: null,
-        messages: t.messages.map((m) => ({ name: text(m.name), text: text(m.text), time: num(m.time, 0), color: num(m.color, BLUE), sure: m.sure !== false, lang: text(m.lang) || "ja", liked: !!m.liked, before: text(m.before), ...(m.guest ? { guest: text(m.guest).slice(0, 6) } : {}), ...(PETS[m.pet] ? { kind: m.kind === "animal" ? "animal" : "cry", pet: m.pet, house: !!m.house } : m.kind ? { kind: "topic", service: SERVICES[m.service] ? m.service : "x", user: text(m.user), posted: text(m.posted) } : {}) })) }));
+        messages: t.messages.map((m) => ({ name: text(m.name), text: text(m.text), time: num(m.time, 0), color: num(m.color, BLUE), sure: m.sure !== false, lang: text(m.lang) || "ja", liked: !!m.liked, before: text(m.before), ...(m.guest ? { guest: text(m.guest).slice(0, 6) } : {}), ...(PETS[m.pet] ? { kind: m.kind === "animal" ? "animal" : "cry", pet: m.pet, house: !!m.house } : m.kind ? { kind: "topic", service: SERVICES[m.service] ? m.service : "x", user: text(m.user), posted: text(m.posted), ...(m.fresh ? { fresh: true } : {}) } : {}) })) }));
       for (const t of fresh) { talks.push(t); saveTalk(t); }
       for (const [k, v] of Object.entries(d.voices ?? {})) if (!voices[k] && Array.isArray(v?.vec) && v.vec.length === 256 && v.vec.every(Number.isFinite)) {
         voices[k] = { vec: v.vec, color: num(v.color, BLUE) };
@@ -1493,7 +1530,7 @@ function importAll() {
       }
       for (const p of d.x ?? []) {
         const service = p?.service ?? "x", user = text(p?.user);
-        if (goodUser(service, user) && Array.isArray(p.posts) && !findSns(service, user)) xPeople.push({ service, user, name: text(p.name) || user, voice: Object.keys(VOICES).includes(p.voice) ? p.voice : "f", join: !!p.join, loaded: num(p.loaded, 0), posts: p.posts.slice(0, MAX_POSTS).map((q) => ({ text: text(q?.text), date: text(q?.date) })).filter((q) => q.text) });
+        if (goodUser(service, user) && Array.isArray(p.posts) && !findSns(service, user)) xPeople.push({ service, user, name: text(p.name) || user, voice: Object.keys(VOICES).includes(p.voice) ? p.voice : "f", join: !!p.join, loaded: num(p.loaded, 0), posts: p.posts.slice(0, MAX_POSTS).map((q) => ({ text: text(q?.text), date: text(q?.date), at: num(q?.at, 0) })).filter((q) => q.text) });
       }
       for (const [k, v] of Object.entries(d.faces ?? {})) if (!faces[k] && pic(v)) faces[k] = v;
       saveVoices(); saveSns(); saveFaces(); byDate(); draw();
@@ -1519,7 +1556,7 @@ for (const t of talks) if (t.by === "auto" && t.title === "おしゃべり") { t
 buildDock(); draw();
 setInterval(() => {
   if (S.recording && now() - S.mic.last > 4) { stopRecording(); tell(T`マイクの音が途切れました`, T`録音を止めました。画面を消したり、ほかのアプリに切り替えたりすると、録音は止まります。ここまでの会話は保存してあります。`); }
-  maybeJoin(); maybeCry(); refresh();
+  watchPosts(); sayNews(); maybeJoin(); maybeCry(); refresh();
 }, 100);
 
 // 速く動かすための設定（同時に複数を動かす許可）は、2回目に開いたときから効くので、はじめだけ自動で開き直す

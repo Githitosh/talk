@@ -1,8 +1,8 @@
-// ポチたま会話 — オフラインでも開けるようにし、ページの外と通信できないようにする
+// ポチたま会話 — オフラインでも開けるようにし、決めた所（SNS の公式の API）のほかとは通信できないようにする
 const NAME = "oshaberi-app-2";
 const SAFE = {
   "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp", "Cross-Origin-Resource-Policy": "same-origin",
-  "Content-Security-Policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: data:; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'",
+  "Content-Security-Policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: data: https://public.api.bsky.app https://cdn.bsky.app https://mastodon.social https://files.mastodon.social https://misskey.io https://*.misskeyusercontent.com https://*.misskeyusercontent.jp; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'",
 };
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil((async () => {

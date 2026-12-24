@@ -1,5 +1,6 @@
 // ポチたま会話 — 言葉の処理（絵文字・題名・X の文章の読み取り・歌詞）と、発言の区切り
-import { EMOJI, THINGS, DULL, FIGHT, GRAVE } from "./data.js?v=7";
+import { ADS, AVOID_EN, DULL, DULL_EN, EMOJI, EMOJI_EN, FEEL, FIGHT, FIGHT_EN, GRAVE, KINDS, THINGS } from "./data.js?v=8";
+import { T, english } from "./i18n.js?v=8";
 
 const nfkc = (s) => s.normalize("NFKC");
 const uniq = (a) => [...new Set(a)];
@@ -92,35 +93,65 @@ export function pickEmoji(text) {
     if (hits.length && !found.includes(e)) found.push(e);
     for (const w of hits) t = t.replaceAll(w, "　");
   }
-  if (FIGHT.some((w) => text.includes(w))) found = found.filter((e) => !"😄💖🥰👍🎶💕✨".includes(e));      // 怒っているかもしれない発言に、楽しそうな絵文字を付けない
+  for (const [re, e] of EMOJI_EN) { const cut = t.replace(re, "　"); if (cut !== t) { if (!found.includes(e)) found.push(e); t = cut; } }
+  if (FIGHT.some((w) => text.includes(w)) || FIGHT_EN.test(text)) found = found.filter((e) => !"😄💖🥰👍🎶💕✨".includes(e));      // 怒っているかもしれない発言に、楽しそうな絵文字を付けない
   return found.slice(0, 3).join("");
 }
 
-/** 日本語での内容（外国語の発言なら翻訳） */
-export const japanese = (m) => (m.lang === "ja" ? m.text : m.trLang === "ja" ? m.tr : "") || "";
+/** 日本語の文か */
+export const isJa = (s) => /[ぁ-んァ-ヶ一-鿿]/.test(s);
+/** 英語の文から、内容を表す言葉を取り出す（「movies」と「movie」は同じ言葉とみる） */
+const wordsEn = (s) => (nfkc(s).toLowerCase().replaceAll("’", "'").match(/(?<![\p{L}\p{N}])[a-z][a-z']{2,}(?![\p{L}\p{N}])/gu) ?? []).filter((w) => !DULL_EN.has(w) && w.length > 3 || /^(cat|dog|sea|tea|bus|zoo)$/.test(w)).map((w) => w.replace(/'s$/, "")).map((w) => w.replace(/(?<=[a-z]{3})(?<!s)s$/, ""));
 
 /** 会話によく出る、内容を表す言葉を count 個まで選び、出てきた順に返す */
 export function topicWords(messages, count = 2) {
-  const score = new Map(), names = new Set(messages.map((m) => m.name)), texts = messages.map((m) => nfkc(japanese(m)));
+  const score = new Map(), names = new Set(messages.map((m) => m.name)), texts = messages.map((m) => nfkc(m.text));
   texts.forEach((text, i) => {
-    const words = uniq([...(text.match(/[ァ-ヶー]{2,}|[一-鿿々]{2,}/g) ?? []), ...["海", "桜", "猫", "犬", "花", "雪", "星", "靴", "歌", "本屋"].filter((w) => text.includes(w))]);
+    const words = uniq([...(text.match(/[ァ-ヶー]{2,}|[一-鿿々]{2,}/g) ?? []), ...["海", "桜", "猫", "犬", "花", "雪", "星", "靴", "歌", "本屋"].filter((w) => text.includes(w)), ...(isJa(text) ? [] : wordsEn(text))]);
     for (const w of words) {
-      if (DULL.has(w) || names.has(w) || words.some((o) => w !== o && o.includes(w))) continue;
+      if (/^[何誰]/.test(w) || DULL.has(w) || names.has(w) || words.some((o) => w !== o && o.includes(w))) continue;
       score.set(w, (score.get(w) ?? 0) + (pickEmoji(w) ? 1.6 : 1) * (1 + 0.5 / (i + 1)));
     }
   });
-  const where = (w) => Math.max(0, texts.findIndex((t) => t.includes(w)));
+  const where = (w) => Math.max(0, texts.findIndex((t) => t.toLowerCase().includes(w.toLowerCase())));
   return [...score].sort((a, b) => b[1] - a[1]).slice(0, count).map(([w]) => w).sort((a, b) => where(a) - where(b));
 }
-export const DEFAULT_TITLE = "ポチたま会話";
-export const makeTitle = (messages) => { const w = topicWords(messages); return w.length ? `${w.join("と")}の話` : DEFAULT_TITLE; };
+export const defaultTitle = () => T`ポチたま会話`;
+export const makeTitle = (messages) => { const w = topicWords(messages); return !w.length ? defaultTitle() : isJa(w.join("")) || !english() ? `${w.join("と")}の話` : w.join(" & ").replace(/^./, (c) => c.toUpperCase()); };
 
 /** 2つの文に共通する、内容を表す言葉（「プリン」「温泉」など） */
 export function commonWords(a, b) {
   a = nfkc(a); b = nfkc(b);
   const words = uniq([...(a.match(/[ァ-ヶー]{2,}|[一-鿿々]{2,}/g) ?? []), ...EMOJI.slice(...THINGS).flatMap(([ws]) => ws.filter((w) => a.includes(w)))]);
-  return words.filter((w) => b.includes(w) && !DULL.has(w));
+  const other = new Set(wordsEn(b));
+  return [...words.filter((w) => b.includes(w) && !DULL.has(w) && !/^[何誰]/.test(w)), ...uniq(wordsEn(a)).filter((w) => other.has(w))];
 }
+
+// ───────────── SNS の人の一言 ─────────────
+const kindsOf = (s) => KINDS.filter(([, , re]) => re.test(s));
+/** 投稿を、会話の中でひと息に言える文に分ける。言葉は足さず、変えない */
+export function phrases(text) {
+  if (/^\s*[@＠]/.test(text)) return [];             // だれかへの返事は、ここでは通じない
+  const out = [];
+  for (const raw of spoken(text, 600).split(/(?<=[。！？!?…])(?![。！？!?…」』）)笑wｗ])|(?<=[\p{L}\p{N}]{2}\.)\s+/u)) {
+    const s = raw.trim().replace(/^[、。,.・\s]+/, "").replace(/。$/, "");
+    if (!s) continue;
+    const last = out.at(-1);
+    if (last && s.length < 7 && last.length + s.length <= 44) out[out.length - 1] = `${last}${/[。！？!?…]$/.test(last) ? "" : isJa(last) ? "。" : ". "}${s}`; else out.push(s);      // 「最高！」だけでは伝わらないので、前の文につなぐ
+  }
+  return out.filter((s) => (isJa(s) ? s.length >= 4 && s.length <= 60 && (s.match(/[ぁ-んァ-ヶ]/g)?.length ?? 0) >= 2 : s.length >= 6 && s.length <= 130 && (s.match(/[a-z]{2,}/gi)?.length ?? 0) >= 2)
+    && !ADS.test(s) && !AVOID_EN.test(s) && !GRAVE.some((w) => s.includes(w)));
+}
+/** いまの話（古い順）と、その一言が、どのくらい合うか。2以上なら、同じ話をしている */
+export function closeness(lines, phrase) {
+  const mine = kindsOf(phrase);
+  return lines.slice(-4).reduce((sum, t, i, a) => {
+    const theirs = kindsOf(t), same = theirs.some(([k]) => mine.some(([o]) => o === k)) ? 2 : theirs.some(([, g]) => mine.some(([, o]) => o === g)) ? 1 : 0;
+    return sum + (same + Math.min(2, commonWords(t, phrase).length) * 2.5) * 0.5 ** (a.length - 1 - i);
+  }, 0);
+}
+/** 会話の中で自然に聞こえる一言ほど高い。何の話か分かる文を先にする */
+export const ease = (s) => (FEEL.test(s) ? 0.7 : 0) + (kindsOf(s).length ? 0.5 : 0) + (s.length <= (isJa(s) ? 24 : 60) ? 0.4 : s.length > (isJa(s) ? 42 : 95) ? -0.6 : 0) - (/[？?]$/.test(s) ? 0.2 : 0);
 
 // ───────────── フリーモードの話し手 ─────────────
 const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
@@ -173,6 +204,7 @@ export class Guests {
 /** 「たま、おいで」で気づき、「たまに」「たまご」「あたま」では気づかないように、前後の字も見る */
 export function isCalled(name, text) {
   const hira = (s) => s.replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 96)), n = nfkc(callName(name)), t = nfkc(text);
+  if (/^[\w .'-]+$/.test(n)) return new RegExp(`(?<![A-Za-z])${n.replace(/[.\\-]/g, "\\$&")}(?![A-Za-z])`, "i").test(t);
   if (!/^[ぁ-んァ-ヶー]+$/.test(n)) return t.includes(n);
   const esc = hira(n), kata = esc.replace(/[ぁ-ん]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 96));
   if (new RegExp(`(?<![ァ-ヶー])${kata}(?![ァ-ヶ])`).test(t)) return true;
@@ -181,11 +213,12 @@ export function isCalled(name, text) {
 }
 
 // ───────────── 返事 ─────────────
-const REPLIES = new Set("はい はーい はいはい うん うんうん ん んん ふん ううん いいえ いえ いえいえ いや いやいや ええ えー そう そうそう そうか そっか 違う ちがう 違います ちがいます なるほど もちろん 了解 わかった 分かった わかりました 分かりました おーけー おっけー ok okay いい いいね いいよ だめ ほんと ほんとう 本当 本当に へえ へー ふーん まあね まあ たしかに 確かに その通り yes yeah yep yup no nope sure right".split(" "));
+const REPLIES = new Set("はい はーい はいはい うん うんうん ん んん ふん ううん いいえ いえ いえいえ いや いやいや ええ えー そう そうそう そうか そっか 違う ちがう 違います ちがいます なるほど もちろん 了解 わかった 分かった わかりました 分かりました おーけー おっけー ok okay いい いいね いいよ だめ ほんと ほんとう 本当 本当に へえ へー ふーん まあね まあ たしかに 確かに その通り yes yeah yep yup no nope nah sure right ok okay alright exactly totally absolutely definitely agreed uh-huh mm-hmm mhm hmm really".split(" "));
 /** 「はい」「ううん」「そうだね」のような返事か（「はい、そうです。」のように、返事で始まる文も含む） */
 export function isReply(text) {
   const t = nfkc(text).trim().toLowerCase().replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 96));
   if (/^(はい|いいえ|うん|ううん|いや)(、|。|,|\.|！|!)?(そう|です|わか|分か|大丈夫|ちが|違|いい|お願い|行)/.test(t)) return true;
+  if (/^(i see|of course|no way|sounds good|got it|me too|that's right|not really|oh (yes|yeah|no|really|wow|okay|ok|i see))(?![a-z])/.test(t)) return true;
   const first = t.split(/[、。,.!！?？\s…]/)[0], short = first.replace(/(なん)?(です|だ)?(よね|よな|よ|ね|な|なあ|か|っす)?$/, "");
   return REPLIES.has(first) || (short !== first && REPLIES.has(short));
 }
@@ -215,9 +248,9 @@ export function showFix(old, now) {
     if (!(a.slice(i, j).join("") + b.slice(k, l).join("")).replace(/[。、？！?! ]/g, "")) continue;
     while (i > 0 && k > 0 && word.test(a[i - 1]) && a[i - 1] === b[k - 1]) { i--; k--; }      // 熟語の頭から見せる
     while (j < a.length && l < b.length && word.test(a[j]) && a[j] === b[l]) { j++; l++; }
-    parts.push(`${a.slice(i, j).join("") || "（なし）"} → ${b.slice(k, l).join("") || "（なし）"}`);
+    parts.push(`${a.slice(i, j).join("") || T`（なし）`} → ${b.slice(k, l).join("") || T`（なし）`}`);
   }
-  return uniq(parts).join("、") || "句読点を整えました";
+  return uniq(parts).join(T`、`) || T`句読点を整えました`;
 }
 
 // ───────────── X の文章の読み取り ─────────────
@@ -273,13 +306,13 @@ function xDate(s, today) {
 export const plainPosts = (text) => (/\n\s*\n/.test(text.trim()) ? text.trim().split(/\n\s*\n/) : text.trim().split("\n")).map((t) => ({ text: t.trim(), date: "" })).filter((p) => p.text.length >= 4);
 
 /** 投稿から、声に出さないもの（リンク・絵文字・記号）を除いた文 */
-export function spoken(text) {
+export function spoken(text, max = 120) {
   let t = text.replace(/https?:\/\/\S+|\b[\w.-]+\.(com|jp|net|org|gov|be|me|io|ly)\/\S*|pic\.\S+/g, "").replace(/(\s*[#＃][\p{L}\p{N}_]+)+\s*$/u, "")
     .replace(/[@#＃]([\p{L}\p{N}_]+)/gu, (_, w) => w.replaceAll("_", " ")).replace(/[\p{So}\p{Sk}\p{Extended_Pictographic}\u{1F000}-\u{1FFFF}]/gu, (c) => (/[\d#*]/.test(c) ? c : " "));
   t = t.replace(/[\s\u200d\ufe0f]*\n[\s\u200d\ufe0f]*/g, "。").replace(/([。、！？!?…])。+/g, "$1").replace(/[\s\u200d\ufe0f]+/g, " ").replace(/^[ 。]+|[ 。]+$/g, "");
-  if (t.length > 120) {                             // 長い投稿は、切りのよいところまで
-    const cut = Math.max(...[..."。！？!?"].map((c) => t.lastIndexOf(c, 119)));
-    t = cut > 30 ? t.slice(0, cut + 1) : t.slice(0, 118) + "…";
+  if (t.length > max) {                             // 長い投稿は、切りのよいところまで
+    const cut = Math.max(...[..."。！？!?"].map((c) => t.lastIndexOf(c, max - 1)));
+    t = cut > 30 ? t.slice(0, cut + 1) : t.slice(0, max - 2) + "…";
   }
   return t;
 }
@@ -293,7 +326,7 @@ export async function readXArchive(file) {
   const tail = new DataView(await file.slice(Math.max(0, file.size - 66000)).arrayBuffer());
   let e = tail.byteLength - 22;
   while (e >= 0 && tail.getUint32(e, true) !== 0x06054b50) e--;
-  if (e < 0) throw new Error("zip ファイルではありません");
+  if (e < 0) throw new Error(T`zip ファイルではありません`);
   const at = tail.getUint32(e + 16, true), dir = new DataView(await file.slice(at, at + tail.getUint32(e + 12, true)).arrayBuffer()), files = new Map();
   for (let p = 0; p + 46 <= dir.byteLength && dir.getUint32(p, true) === 0x02014b50;) {
     const n = dir.getUint16(p + 28, true), name = new TextDecoder().decode(new Uint8Array(dir.buffer, p + 46, n));
@@ -302,7 +335,7 @@ export async function readXArchive(file) {
   }
   const open = async (name) => {
     const f = files.get(name);
-    if (!f) throw new Error(`${name} がありません`);
+    if (!f) throw new Error(T`${name} がありません`);
     const h = new DataView(await file.slice(f.at, f.at + 30).arrayBuffer()), s = f.at + 30 + h.getUint16(26, true) + h.getUint16(28, true), raw = file.slice(s, s + f.size);
     return f.how ? new Response(raw.stream().pipeThrough(new DecompressionStream("deflate-raw"))).blob() : raw;
   };
@@ -323,7 +356,7 @@ export async function readXArchive(file) {
 // ───────────── ラップの歌詞 ─────────────
 /** 会話に出てきた言葉と名前を、語るような短い文に当てはめて韻を踏む。lines は [フレーズ, 発言の番号] */
 export function rapWords(said) {
-  const texts = said.map((m) => japanese(m) || m.text), all = texts.join("");
+  const texts = said.map((m) => m.text), all = texts.join("");
   if (GRAVE.some((w) => all.includes(w))) return { mood: "grave", lines: [] };
   const words = topicWords(said, 6), where = (w) => Math.max(0, texts.findIndex((t) => t.includes(w))), last = said.length - 1;
   const first = words[0] ?? "会話", second = words.slice(1).find((w) => where(w) !== where(first)) ?? "";      // 別の発言から選ぶ
@@ -334,7 +367,7 @@ export function rapWords(said) {
     return { mood: "fight", lines: [[`${first}で もめだした`, where(first)], [`${said[hot[0]].name}が 攻めだした`, hot[0]], [`${said[reply].name}も 言いだした`, reply], [peace ? "なかよく 笑いだした" : "ラップが 止めだした", last]] };
   }
   let star = said.findIndex((m) => m.liked);
-  if (star < 0) star = said.reduce((a, m, i) => { const v = (k) => [...pickEmoji(japanese(said[k]))].length * 1000 + said[k].text.length; return v(i) > v(a) ? i : a; }, 0);
+  if (star < 0) star = said.reduce((a, m, i) => { const v = (k) => [...pickEmoji(said[k].text)].length * 1000 + said[k].text.length; return v(i) > v(a) ? i : a; }, 0);
   const people = new Set(said.map((m) => m.name)).size;
   return { mood: "fun", lines: [[`${first}で 始まった`, where(first)], [second ? `${second}で 笑った` : people === 2 ? "ふたりで 笑った" : "みんなで 笑った", second ? where(second) : said.length >> 1], [`${said[star].name}が 語った`, star], ["いい日だと わかった", last]] };
 }

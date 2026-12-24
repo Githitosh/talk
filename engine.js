@@ -2,7 +2,7 @@
 // 音はこの端末の中だけで処理し、どこにも送らない。
 //   文字起こし: Whisper（OpenAI、MIT）  話者の判別: WeSpeaker ResNet34-LM（CC BY 4.0）
 import * as ort from "./ort/ort.wasm.min.mjs";
-import { FFT, getFile, isKept, sizeOf } from "./files.js?v=7";
+import { FFT, getFile, isKept, sizeOf } from "./files.js?v=8";
 
 const SR = 16000;
 
@@ -119,7 +119,7 @@ function encode(text) {
 
 // ───────────── 文字起こし（Whisper） ─────────────
 const SOT = 50258, EOT = 50257, PREV = 50361, NOSPEECH = 50362, NOTIME = 50363, TRANSCRIBE = 50359;
-const LANG = { ja: 50266, en: 50259, zh: 50260, ko: 50264, fr: 50265, de: 50261, es: 50262, it: 50274, pt: 50267, ru: 50263, vi: 50278, th: 50289, id: 50275 };
+const LANG = { ja: 50266, en: 50259 };
 const MUTE = new Set([1, 2, 7, 8, 9, 10, 14, 25, 26, 27, 28, 29, 31, 58, 59, 60, 61, 62, 63, 90, 91, 92, 93]);        // かっこや記号の羅列
 let enc, dec, spk, dims;
 const T = (type, data, shape) => new ort.Tensor(type, data, shape);
@@ -178,10 +178,9 @@ function loops(a) {
 }
 
 // 無音や雑音に対して Whisper が出しやすい決まり文句
-const PHANTOM = /^(ご(視聴|清聴)(いただき)?ありがとうございま(した|す)|チャンネル登録(を)?(よろしく)?お願い(いた)?します|字幕.*|次回(の動画)?(でも|で)?お会いしましょう|thank(s|you)(somuch|verymuch)?forwatching|.*(点赞|點贊).*(订阅|訂閱).*|시청해주셔서감사합니다|sous-titres.*|untertitel.*|subt[ií]tulos.*)$/i;
+const PHANTOM = /^(ご(視聴|清聴)(いただき)?ありがとうございま(した|す)|チャンネル登録(を)?(よろしく)?お願い(いた)?します|字幕.*|次回(の動画)?(でも|で)?お会いしましょう|thank(s|you)(somuch|verymuch)?forwatching|(please)?(likeand)?subscribe.*|subtitlesby.*|you)$/i;
 
 async function transcribe(x, lang, prompt) {
-  lang = lang.split("-")[0];
   const len = x.length / SR, limit = Math.min(200, 24 + Math.round(len * 12));
   let r = await write(await listen(x, Math.max(len + PAD, 10)), lang, prompt, limit);
   if (r.looped || r.score < -1.1) {                 // うまく聞き取れていないようなら、手がかりを外して聞き直す
@@ -195,16 +194,6 @@ async function transcribe(x, lang, prompt) {
   return text;
 }
 const PAD = 2;
-
-/** langs（言葉 → 話されやすさの重み）のうち、どの言葉で話しているかを聞き分ける */
-async function which(x, langs) {
-  const ears = await listen(x, Math.max(x.length / SR + PAD, 10)), [L, , , D] = ears[0].dims;
-  const empty = () => T("float32", new Float32Array(L * 2 * D), [L, 1, 2, D]);
-  const r = await dec.run({ tokens: T("int64", BigInt64Array.of(BigInt(SOT)), [1, 1]), in_n_layer_self_k_cache: empty(), in_n_layer_self_v_cache: empty(),
-    n_layer_cross_k: ears[0], n_layer_cross_v: ears[1], offset: T("int64", BigInt64Array.of(0n), [1]) });
-  const l = r.logits.data, p = (k) => l[LANG[k.split("-")[0]]] + Math.log(langs[k]);
-  return Object.keys(langs).reduce((a, b) => (p(b) > p(a) ? b : a));
-}
 
 // ───────────── 話者の判別（WeSpeaker） ─────────────
 const WIN = 1.5 * SR, HOP = 0.5 * SR, KNOWN = 0.4, KNOWN_SHORT = 0.25, MIN_LEVEL = 0.004;
@@ -498,7 +487,6 @@ const jobs = {
   talking: ({ audio }) => talking(audio),
   hum: ({ audio }) => hum(audio),
   write: ({ audio, lang, prompt }) => transcribe(audio, lang, prompt),
-  which: ({ audio, langs }) => which(audio, langs),
   cry, cries,
   tagger: async () => { await getTagger(); },
 };

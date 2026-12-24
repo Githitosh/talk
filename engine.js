@@ -2,7 +2,7 @@
 // 音はこの端末の中だけで処理し、どこにも送らない。
 //   文字起こし: Whisper（OpenAI、MIT）  話者の判別: WeSpeaker ResNet34-LM（CC BY 4.0）
 import * as ort from "./ort/ort.wasm.min.mjs";
-import { FFT, getFile, isKept, sizeOf } from "./files.js";
+import { FFT, getFile, isKept, sizeOf } from "./files.js?v=2";
 
 const SR = 16000;
 
@@ -298,6 +298,91 @@ function quietest(x, around) {
   return best + 2 * step;
 }
 
+// ───────────── 鳴き声の聞き分け（CED-Tiny、Apache License 2.0） ─────────────
+// AudioSet の音の番号。犬・猫・鳥・ほかの動物と、比べるための話し声
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+const SOUNDS = { dog: [...range(74, 80), 122], cat: range(81, 85), bird: [...range(98, 107), ...range(111, 120)], other: [72, 73, ...range(86, 97), 108, 109, 110, ...range(123, 136)] };
+const NEED = { dog: 0.12, cat: 0.12, bird: 0.3, other: 0.4 }, HUMAN = range(0, 15);
+let tagger = null;
+const getTagger = () => (tagger ??= getFile("tagger", () => {}).then((b) => ort.InferenceSession.create(b, { executionProviders: ["wasm"], graphOptimizationLevel: "all" })).catch((e) => { tagger = null; throw e; }));
+const tagF = (() => {
+  const mel = (f) => 1127 * Math.log(1 + f / 700), lo = mel(20), step = (mel(8000) - lo) / 65;
+  return range(0, 63).map((m) => { const l = lo + m * step, c = l + step, r = c + step; return range(0, 255).flatMap((k) => { const f = mel((k * SR) / 512); return f > l && f < r ? [[k, f <= c ? (f - l) / (c - l) : (r - f) / (r - c)]] : []; }); });
+})();
+const hann512 = Float64Array.from({ length: 512 }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / 511));
+
+/** 527種類の音について、聞こえた度合い（0〜1）を返す。短い声は、くり返して5秒にそろえると当たりやすい */
+async function tag(x) {
+  if (x.length < 5 * SR) {
+    const unit = x.length + 0.25 * SR, y = new Float32Array(5 * SR);
+    for (let i = 0; i < y.length; i++) y[i] = x[i % unit] ?? 0;
+    x = y;
+  }
+  const n = Math.min(x.length, 10 * SR), T2 = Math.floor((n + 80) / 160), out = new Float32Array(64 * T2), f = new Float64Array(512);
+  let top = -Infinity;
+  for (let t = 0; t < T2; t++) {
+    for (let i = 0; i < 512; i++) { let j = t * 160 - 176 + i; if (j < 0) j = -j - 1; if (j >= n) j = 2 * n - 1 - j; f[i] = x[j] * hann512[i]; }
+    fft512.power(f);
+    for (let m = 0; m < 64; m++) { let e = 0; for (const [k, w] of tagF[m]) e += w * (fft512.re[k] ** 2 + fft512.im[k] ** 2); const v = 10 * Math.log10(Math.max(e, 1e-10)); out[m * T2 + t] = v; if (v > top) top = v; }
+  }
+  for (let i = 0; i < out.length; i++) out[i] = Math.max(out[i], top - 120);
+  return (await (await getTagger()).run({ feats: T("float32", out, [1, 64, T2]) })).prob.data;
+}
+const most = (p, ids) => ids.reduce((a, i) => Math.max(a, p[i]), 0);
+
+/** 鳴き声の、ひと声ずつの山を数える */
+function bursts(x) {
+  const step = 320, e = [];
+  for (let i = 0; i + step <= x.length; i += step) e.push(rms(x.subarray(i, i + step)));
+  const top = Math.max(...e, 1e-6);
+  let n = 0, low = 3;
+  for (const v of e) { if (v > 0.4 * top) { if (low >= 3) n++; low = 0; } else if (v < 0.2 * top) low++; }
+  return Math.max(1, n);
+}
+/** 聞こえた声を文字にする */
+function cryText(kind, p, x) {
+  const n = Math.min(3, bursts(x)), is = (...ids) => most(p, ids), top = most(p, SOUNDS[kind]);
+  if (kind === "dog") return is(77) > 0.2 && is(77) > is(75) ? "アオーン" : is(79) > 0.2 && is(79) > is(75) ? "ウゥー…" : is(80) > 0.2 && is(80) > is(75) ? "クゥーン…" : "ワン".repeat(n) + "！";
+  if (kind === "cat") return is(82) > 0.2 && is(82) > is(83) ? "ゴロゴロ…" : is(84) > 0.2 && is(84) > is(83) ? "シャーッ！" : n > 1 ? "ニャー、ニャー" : "ニャー";
+  const say = kind === "bird" ? [[[101], "コケコッコー"], [[117, 118], "カァー"], [[119, 120], "ホー、ホー"], [[115, 116], "ポッポー"], [[104, 105, 106, 107], "ガァガァ"], [[98, 99, 100], "コッコッ"]]
+    : [[[90, 91], "モー"], [[93, 94], "ブーブー"], [[95, 96, 97], "メェー"], [[87, 89], "ヒヒーン"], [[132, 133], "ケロケロ"], [[123, 124], "チュー"], [[126, 127], "リーン、リーン"], [[110, 109], "ガオー"]];
+  return say.map(([ids, t]) => [is(...ids), t]).filter(([v]) => v > 0.2 && v >= top * 0.6).sort((a, b) => b[0] - a[0])[0]?.[1] ?? (kind === "bird" ? "チュンチュン" : "♪");
+}
+const voicePrint = async (x) => { const y = new Float32Array(Math.max(WIN, x.length)); for (let i = 0; i < y.length; i++) y[i] = x[i % x.length]; return (await embed([y.subarray(0, WIN)]))[0]; };
+
+/** 登録のとき: その動物の声に聞こえるか */
+async function cry({ audio, kind }) {
+  const p = await tag(audio), v = most(p, SOUNDS[kind]);
+  return { known: v > NEED[kind] / 2 && v > most(p, HUMAN) / 2, score: v, text: cryText(kind, p, audio), vec: await voicePrint(audio) };
+}
+/** 録音のとき: 発言の中から、登録した動物の声のところを探す */
+async function cries({ audio, kinds, people }) {
+  const judge = async (x) => {
+    const p = await tag(x), best = Object.keys(SOUNDS).filter((k) => k !== "other").reduce((a, k) => (most(p, SOUNDS[k]) > most(p, SOUNDS[a]) ? k : a), "dog");
+    const kind = most(p, SOUNDS[best]) > NEED[best] ? best : most(p, SOUNDS.other) > NEED.other ? "other" : null;
+    return { p, kind: kind && kinds.includes(kind) && most(p, SOUNDS[kind]) > most(p, HUMAN) ? kind : null, near: Math.max(...kinds.map((k) => most(p, SOUNDS[k]))) };
+  };
+  const whole = await judge(audio), n = audio.length;
+  let zones = [];
+  if (n <= 2.5 * SR) { if (whole.kind) zones = [[0, n, whole.kind]]; }
+  else if (whole.near > 0.05) {                       // 話し声と鳴き声が続いているときは、少しずつ聞いて分ける
+    const win = 1.5 * SR, hop = 0.75 * SR;
+    for (let a = 0; a + win / 2 < n; a += hop) {
+      const b = Math.min(n, a + win), { kind } = await judge(audio.subarray(a, b)), last = zones[zones.length - 1];
+      if (!kind) continue;
+      if (last && last[2] === kind && a <= last[1]) last[1] = b; else zones.push([last ? Math.max(a, last[1]) : a, b, kind]);
+    }
+    zones = zones.map(([a, b, k]) => [a ? quietest(audio, a) : 0, b < n ? quietest(audio, b) : n, k]).filter(([a, b]) => b - a > SR / 8);
+  }
+  const out = [];
+  for (const [a, b, kind] of zones) {
+    const x = audio.subarray(a, b), vec = await voicePrint(x);
+    if ((kind === "bird" || kind === "other") && Object.values(people).some((v) => dot(v, vec) > KNOWN)) continue;      // 「うん」などを、鳥の声と取り違えない
+    out.push({ a, b, kind, vec, text: cryText(kind, await tag(x), x) });
+  }
+  return out;
+}
+
 // ───────────── 画面とのやりとり ─────────────
 const need = (size) => ["speaker", "vocab", `${size}-enc`, `${size}-dec`];
 
@@ -329,6 +414,8 @@ const jobs = {
   split: ({ audio, people }) => split(audio, people),
   write: ({ audio, lang, prompt }) => transcribe(audio, lang, prompt),
   which: ({ audio, langs }) => which(audio, langs),
+  cry, cries,
+  tagger: async () => { await getTagger(); },
 };
 let line = Promise.resolve();                       // 1つずつ順に片付ける
 onmessage = ({ data }) => {

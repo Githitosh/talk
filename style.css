@@ -53,13 +53,22 @@ input:focus, textarea:focus { outline: 0; border-color: var(--accent); }
 /* 顔 */
 .face { display: inline-grid; place-items: center; border-radius: 50%; color: #fff; background-size: cover; background-position: center; overflow: hidden; flex: none; width: 1em; height: 1em; }
 .face span { font-size: .44em; line-height: 1; }
-.people { display: flex; flex-wrap: wrap; gap: 14px 10px; margin: 12px 0; }
-.person { align-self: flex-start; width: 92px; text-align: center; font-size: 16px; line-height: 1.35; }
+.people { display: flex; flex-wrap: wrap; gap: 14px 6px; margin: 12px 0; }
+.person { align-self: flex-start; width: 84px; text-align: center; font-size: 16px; line-height: 1.35; }
 .person .face { font-size: 68px; margin-bottom: 4px; }
 .person .small { display: block; }
 .person b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .add { background: var(--card); color: var(--accent); }
-.add span { font-size: .6em; font-weight: 300; margin-top: -.12em; }
+
+.picks { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin-top: 12px; }
+.pick { min-height: 52px; border-radius: 16px; background: var(--field); font-size: 18px; border: 2px solid transparent; white-space: nowrap; }
+.pick.on { background: #e6eeff; border-color: var(--accent); font-weight: 700; }
+.picks.sub .pick { min-height: 44px; font-size: 14.5px; }
+.b.wide { width: 100%; min-height: 58px; font-size: 20px; }
+.cries { display: grid; gap: 8px; margin: 10px 0; }
+.cry { display: flex; align-items: center; gap: 12px; background: var(--field); border-radius: 18px; padding: 6px 14px 6px 8px; }
+.cry > div { flex: 1; min-width: 0; }
+.cry b, .cry .small { display: block; line-height: 1.35; }
 
 /* 一覧 */
 .talk { display: flex; align-items: center; gap: 10px; width: 100%; background: var(--card); border-radius: 22px; padding: 15px 18px; margin-bottom: 10px; text-align: left; }

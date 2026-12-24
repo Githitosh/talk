@@ -1,12 +1,11 @@
 // おしゃべりの記録 — 言葉の処理（絵文字・題名・X の文章の読み取り・歌詞）と、発言の区切り
-import { EMOJI, THINGS, DULL, FIGHT, GRAVE } from "./data.js";
+import { EMOJI, THINGS, DULL, FIGHT, GRAVE } from "./data.js?v=2";
 
 const nfkc = (s) => s.normalize("NFKC");
 const uniq = (a) => [...new Set(a)];
 
 // ───────────── 発言の区切り ─────────────
 export const BLOCK = 0.03, MIN_LEVEL = 0.004, SR = 16000;
-const END_SILENCE = 0.7, MAX_UTTERANCE = 20;
 export const rms = (x) => { let s = 0; for (const v of x) s += v * v; return x.length ? Math.sqrt(s / x.length) : 0; };
 
 /** 音のかたまりが声と言える大きさかを、周囲の雑音の大きさに合わせて判定する */
@@ -23,7 +22,8 @@ export class Loudness {
 
 /** 発言の始まりと終わりを見つけて、1つずつ切り出す */
 export class Segmenter {
-  constructor(rate) { this.rate = rate; this.loud = new Loudness(); this.before = []; this.reset(); }
+  /** min: 声と認める最短の長さ、silence: 終わりとみなす静けさ、max: いったん区切る長さ（秒） */
+  constructor(rate, { min = 0.25, silence = 0.7, max = 20 } = {}) { this.rate = rate; this.min = min; this.silence = silence; this.max = max; this.loud = new Loudness(); this.before = []; this.reset(); }
   reset() { this.speaking = false; this.blocks = []; this.before = []; this.run = this.quiet = this.voiced = 0; }
   feed(block, level = rms(block)) {
     const loud = this.loud.test(level);
@@ -42,14 +42,15 @@ export class Segmenter {
     this.blocks.push(block);
     this.quiet = loud ? 0 : this.quiet + 1;
     if (loud) this.voiced++;
-    return this.quiet * BLOCK >= END_SILENCE || this.blocks.length * BLOCK >= MAX_UTTERANCE ? this.flush() : null;
+    return this.quiet * BLOCK >= this.silence || this.blocks.length * BLOCK >= this.max ? this.flush() : null;
   }
   /** たまっている発言を取り出す。短すぎる音（物音など）は捨てる */
   flush() {
     const { blocks, voiced, start } = this, extra = this.quiet - Math.round(0.2 / BLOCK);
     this.reset();
-    if (voiced * BLOCK < 0.25) return null;
-    return { audio: to16k(glue(extra > 0 ? blocks.slice(0, -extra) : blocks), this.rate), start };
+    if (voiced * BLOCK < this.min) return null;
+    const raw = glue(extra > 0 ? blocks.slice(0, -extra) : blocks);
+    return { audio: to16k(raw, this.rate), raw, rate: this.rate, start, voiced: voiced * BLOCK };
   }
 }
 

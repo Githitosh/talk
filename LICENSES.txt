@@ -11,6 +11,10 @@
    Copyright 2022 ChengDong Liang ほか WeSpeaker の作者 ／ CC BY 4.0 ／ https://github.com/wenet-e2e/wespeaker
    VoxCeleb で学習されたものです。変更はしていません。
 
+   （鳴き声の聞き分け）CED-Tiny
+   Copyright RicherMans（Heinrich Dinkel）ほか ／ Apache License 2.0 ／ https://github.com/RicherMans/CED
+   AudioSet で学習されたものです。ONNX 形式への変換は k2-fsa/sherpa-onnx によります。
+
 3. ONNX Runtime Web 1.31.1
    Copyright (c) Microsoft Corporation ／ MIT License ／ https://github.com/microsoft/onnxruntime
 

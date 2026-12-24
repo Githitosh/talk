@@ -1,4 +1,14 @@
 {
+ "tagger": {
+  "size": 6133417,
+  "parts": [
+   {
+    "file": "tagger.1.bin",
+    "size": 6133417,
+    "sha": "73aa22e783115f6a4ae169b36089907e07d0fd44795595eddea9c1bfc74cc945"
+   }
+  ]
+ },
  "speaker": {
   "size": 26530589,
   "parts": [

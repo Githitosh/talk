@@ -1,5 +1,5 @@
 // おしゃべりの記録 — オフラインでも開けるようにし、ページの外と通信できないようにする
-const NAME = "oshaberi-app-1";
+const NAME = "oshaberi-app-2";
 const SAFE = {
   "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp", "Cross-Origin-Resource-Policy": "same-origin",
   "Content-Security-Policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: data:; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'",
@@ -18,7 +18,7 @@ self.addEventListener("fetch", (e) => {
     const kept = await store.match(key);
     if (fixed && kept) return safe(kept);
     try {
-      const res = await fetch(e.request);
+      const res = await fetch(url.href, { cache: "no-cache", credentials: "same-origin" });      // いつも新しいものがないか確かめる
       if (res.ok) await store.put(key, res.clone()).catch(() => {});
       return safe(res);
     } catch (err) {

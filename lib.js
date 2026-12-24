@@ -1,5 +1,5 @@
 // ポチたま会話 — 言葉の処理（絵文字・題名・X の文章の読み取り・歌詞）と、発言の区切り
-import { EMOJI, THINGS, DULL, FIGHT, GRAVE } from "./data.js?v=5";
+import { EMOJI, THINGS, DULL, FIGHT, GRAVE } from "./data.js?v=6";
 
 const nfkc = (s) => s.normalize("NFKC");
 const uniq = (a) => [...new Set(a)];

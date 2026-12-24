@@ -37,7 +37,8 @@
    できた声の高さと速さは、このアプリで変えています。
 
 7. はじめから入っている犬と猫の声
-   犬: "Dog Barks.wav"（UnderlinedDesigns） ／ CC0 1.0 ／ https://freesound.org/people/UnderlinedDesigns/sounds/191687/
+   犬: "dogbarks.wav"（plingativator） ／ CC BY 3.0 ／ https://freesound.org/people/plingativator/sounds/114280/
+       変更点: 鳴いているところを切り出し、約16%ゆっくりにして声を低くし、音の厚みを少し足しました。
    猫: "Cat meowing x5"（peridactyloptrix） ／ CC0 1.0 ／ https://freesound.org/people/peridactyloptrix/sounds/214759/
    ESC-50（https://github.com/karolpiczak/ESC-50）に収められたものから、鳴いているところを切り出しました。
 

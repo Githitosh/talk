@@ -1,9 +1,9 @@
 // ポチたま会話 — 画面と、全体の流れ
 // 声・文字・写真は、この端末のブラウザの中だけに残る。外へ送る処理はない（送るのは、利用者が「送る」を押したときだけ）。
-import { COLORS, LANGS, AVOID } from "./data.js?v=5";
-import { BLOCK, DEFAULT_TITLE, Loudness, Segmenter, callName, commonWords, glue, isCalled, isReply, isSmallFix, japanese, makeTitle, pickEmoji, plainPosts, postMark, rapWords, readXArchive, readXText, rms, showFix, spoken, to16k } from "./lib.js?v=5";
+import { COLORS, LANGS, AVOID } from "./data.js?v=6";
+import { BLOCK, DEFAULT_TITLE, Loudness, Segmenter, callName, commonWords, glue, isCalled, isReply, isSmallFix, japanese, makeTitle, pickEmoji, plainPosts, postMark, rapWords, readXArchive, readXText, rms, showFix, spoken, to16k } from "./lib.js?v=6";
 
-const VERSION = 5;
+const VERSION = 6;
 const HINT = "Grok、喫茶店、コーヒー、ケーキ、散歩、映画。";      // よく話す言葉。書いておくと正しく変換されやすい
 const ENROLL_SEC = 6, ENROLL_LIMIT = 40, JOIN_PAUSE = 2, JOIN_EVERY = 45, TOPICS_IN_A_ROW = 3, RAP_VERSION = 2;
 const MINE = 0, BLUE = 1, WHITE = 6;
@@ -83,7 +83,7 @@ let faces = await kvGet("faces", {});                // 顔アイコン（X の�
 let talks = ((await store("talks", "readonly", (s) => s.getAll()).catch(() => [])) ?? []).filter((t) => t.messages?.length);
 const saveConfig = () => kvPut("config", { ...config });
 // はじめから入っている犬と猫。声のファイルはアプリに付いている
-const HOUSE = { dog: ["ポチ", 2, [["dog1", "ワン！", 1], ["dog2", "ワン！", 1], ["dog3", "ワン！", 1], ["dog4", "ワンワン！", 0]]], cat: ["たま", 4, [["cat1", "ニャー！", 1], ["cat2", "ニャー！", 1], ["cat3", "ニャー！", 1]]] };
+const HOUSE = { dog: ["ポチ", 2, [["dog1", "ワン！", 1], ["dog2", "ワン！", 1], ["dog3", "ワンワン！", 0], ["dog4", "ワンワン！", 0]]], cat: ["たま", 4, [["cat1", "ニャー！", 1], ["cat2", "ニャー！", 1], ["cat3", "ニャー！", 1]]] };
 if (!config.house) {
   for (const [pet, [name, color]] of Object.entries(HOUSE)) if (!voices[name]) voices[name] = { pet, house: true, join: false, color };
   config.house = 2; saveConfig(); kvPut("voices", voices);
@@ -142,8 +142,8 @@ class Helper {
   ask(job, data = {}, move = []) { this.start(); return new Promise((ok, ng) => { this.wait.set(++this.n, [ok, ng]); const q = [{ id: this.n, job, ...data }, move]; if (this.queue) this.queue.push(q); else this.w.postMessage(...q); }); }
   stop() { this.w?.terminate(); this.w = null; for (const p of this.wait.values()) p[1](new Error("止めました")); this.wait.clear(); }
 }
-const engine = new Helper("./engine.js?v=5", (p) => { S.progress = p.progress; if (p.net) S.fetching = true; refresh(); prepareBar(); });
-const voicer = new Helper("./voice.js?v=5", (p) => { if (p.progress < 1) say(`声の部品を受け取っています… ${Math.round(p.progress * 100)}%（はじめの1回だけ）`, [], 60); });
+const engine = new Helper("./engine.js?v=6", (p) => { S.progress = p.progress; if (p.net) S.fetching = true; refresh(); prepareBar(); });
+const voicer = new Helper("./voice.js?v=6", (p) => { if (p.progress < 1) say(`声の部品を受け取っています… ${Math.round(p.progress * 100)}%（はじめの1回だけ）`, [], 60); });
 
 /** いまの状態 */
 const S = { mode: "check", progress: 0, fetching: false, recording: null, mic: null, pending: 0, waitingTr: 0, levels: [0, 0, 0, 0, 0], silentSince: null, hearing: false,
@@ -405,7 +405,7 @@ async function openMic(onblock, onend) {
   const mic = { rate: 0, last: now(), close() { if (closed) return; closed = true; if (node) node.port.onmessage = null; from?.disconnect(); stream.getTracks().forEach((t) => { t.onended = null; t.stop(); }); session("playback"); } };
   const connect = async () => {
     const c = await openAudio();
-    if (!withMic.has(c)) { await c.audioWorklet.addModule("./mic.js?v=5"); withMic.add(c); }
+    if (!withMic.has(c)) { await c.audioWorklet.addModule("./mic.js?v=6"); withMic.add(c); }
     mic.rate = c.sampleRate;
     from = c.createMediaStreamSource(stream); node = new AudioWorkletNode(c, "mic", { numberOfOutputs: 0 });
     node.port.onmessage = ({ data }) => { mic.last = now(); came = true; onblock(data, mic.rate); };
@@ -921,7 +921,7 @@ function drawSettings() {
     set(el("h2", {}, "記録の持ち運び"), el("p.small", {}, "記録は、このブラウザの中だけにあります。機種を変えるときや、念のための控えに使います。書き出したファイルには、会話と声の特徴が入っています。"),
       el("div.row", { style: "margin-top:10px" }, btn("書き出す", exportAll, "plain.s"), btn("読み込む", importAll, "plain.s"))),
     set(el("h2", {}, "このアプリについて"), el("p.small", {}, "声の聞き取り・話した人の判別・声づくりは、すべてこの端末の中で行います。会話の音や文字を、外へ送りません。"),
-      el("p.small", { style: "margin-top:8px" }, "使っているもの: 犬と猫の声（CC0）、Whisper（MIT）、WeSpeaker の話者モデル（CC BY 4.0、VoxCeleb で学習）、CED-Tiny（鳴き声の聞き分け、Apache 2.0）、ONNX Runtime Web（MIT）、Open JTalk・hts_engine_API（修正 BSD）、声「Mei」「nitech_jp_atr503_m001」（CC BY 3.0）。くわしくは ", el("a", { href: "LICENSES.txt", target: "_blank", rel: "noopener" }, "LICENSES"), `。　（版 ${VERSION}）`)),
+      el("p.small", { style: "margin-top:8px" }, "使っているもの: ポチの声（plingativator さんの「dogbarks.wav」、CC BY 3.0、低く加工）、たまの声（CC0）、Whisper（MIT）、WeSpeaker の話者モデル（CC BY 4.0、VoxCeleb で学習）、CED-Tiny（鳴き声の聞き分け、Apache 2.0）、ONNX Runtime Web（MIT）、Open JTalk・hts_engine_API（修正 BSD）、声「Mei」「nitech_jp_atr503_m001」（CC BY 3.0）。くわしくは ", el("a", { href: "LICENSES.txt", target: "_blank", rel: "noopener" }, "LICENSES"), `。　（版 ${VERSION}）`)),
   ];
   const top = $("main").scrollTop, was = $("main").dataset.page === "settings";
   $("main").replaceChildren(...box); $("main").dataset.page = page.kind;

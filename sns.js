@@ -1,7 +1,7 @@
 // ポチたま会話 — SNS の公開の投稿を、それぞれの公式の API で読む（鍵もログインも使わない）
 // つながる先は、ここに書いた所だけ。index.html と sw.js の connect-src も、同じ内容にそろえる
 // X は、投稿を自動で読む公式の API が有料なので、ここには入れない（貼り付けか、自分のデータから入れる）
-import { T } from "./i18n.js?v=11";
+import { T } from "./i18n.js?v=12";
 
 /** 名前、書き方の例、サーバー、投稿を開くページ */
 export const SERVICES = {
@@ -61,7 +61,7 @@ const readers = {
     async who(user) {
       const w = await ask(`${this.at}app.bsky.actor.getProfile?actor=${encodeURIComponent(user)}`);
       if (hidden(w)) throw new Error(T`この人は、ログインしていない人に投稿を見せない設定にしています。`);
-      return { id: w.did, user: w.handle, name: w.displayName, icon: () => blueskyIcon(w) };
+      return { id: w.did, user: w.handle, name: w.displayName, icon: () => null };      // 画像の置き場所が、ほかのページからの読み取りを許していない
     },
     async posts(id, count) {
       const { feed = [] } = await ask(`${this.at}app.bsky.feed.getAuthorFeed?actor=${encodeURIComponent(id)}&limit=${count}&filter=posts_no_replies`);
@@ -95,26 +95,17 @@ const hidden = (w) => w.labels?.some((l) => l.val === "!no-unauthenticated");
 /** 名前・アイコン・最近の投稿を読む。アイコンは取れなくても続ける */
 export async function readSns(service, user) {
   const r = readers[service], who = await r.who(user), posts = some(await r.posts(who.id, service === "mastodon" ? 80 : 100));
-  let image = null, why = "";
-  try { image = await who.icon(); } catch (e) { why = e.message; }
-  return { service, id: who.id, user: who.user, name: String(who.name || who.user.split(/[@.]/)[0]).trim().slice(0, 50), image, why, posts };
+  const image = await Promise.resolve(who.icon()).catch(() => null);
+  return { service, id: who.id, user: who.user, name: String(who.name || who.user.split(/[@.]/)[0]).trim().slice(0, 50), image, posts };
 }
 /** いちばん新しい投稿だけを、軽く読む */
 export const readNewest = async (p) => some(await readers[p.service].posts(p.id ??= (await readers[p.service].who(p.user)).id, 10));
-/** Bluesky の画像の配信元は、ほかのページからは読めないので、本人のデータが置いてある所（公式の名簿で分かる）から読む */
-async function blueskyIcon(who) {
-  const cid = who.avatar?.match(/\/(baf[a-z2-7]+)(?:@\w+)?$/)?.[1];
-  if (!cid || !/^did:plc:[a-z2-7]+$/.test(who.did)) throw new Error(T`アイコンが見つかりません`);
-  const at = (await ask(`https://plc.directory/${who.did}`)).service?.find((v) => v.id.endsWith("#atproto_pds"))?.serviceEndpoint ?? "";
-  if (!/^https:\/\/[\w.-]+\.host\.bsky\.network$/.test(at)) throw new Error(T`別のサーバーに置いてあります`);
-  return readIcon(`${at}/xrpc/com.atproto.sync.getBlob?did=${who.did}&cid=${cid}`);
-}
 /** アイコンを受け取り、小さな画像にして手元に残す */
 async function readIcon(url) {
-  if (!url) throw new Error(T`アイコンが見つかりません`);
+  if (!url) return null;
   const res = await fetch(url, { signal: AbortSignal.timeout(15000), credentials: "omit", referrerPolicy: "no-referrer" }), blob = await res.blob();
-  if (!res.ok || blob.size > 8e6) throw new Error(`${res.status}`);
-  const im = await createImageBitmap(blob).catch(() => { throw new Error(`${blob.type || "?"}, ${blob.size}`); }), c = document.createElement("canvas"), z = 192 / Math.min(im.width, im.height);
+  if (!res.ok || blob.size > 8e6) return null;
+  const im = await createImageBitmap(blob), c = document.createElement("canvas"), z = 192 / Math.min(im.width, im.height);
   c.width = c.height = 192;
   const g = c.getContext("2d");
   g.fillStyle = "#fff"; g.fillRect(0, 0, 192, 192);

@@ -2,7 +2,7 @@
 // 文を声にするのは Open JTalk と hts_engine_API（修正 BSD）。声は「Mei」と「nitech_jp_atr503_m001」（CC BY 3.0）。
 // ビートは計算だけで作り、録音された素材や、ほかの曲は使わない。
 import open from "./jtalk/jtalk.mjs";
-import { FFT, getFile, isKept, sizeOf } from "./files.js?v=3";
+import { FFT, getFile, isKept, sizeOf } from "./files.js?v=4";
 
 const RATE = 44100, STEP = 220, VOICE_HZ = 118;          // ラップの声の高さの基準（一般的な男性の高さ）
 const PARTS = ["jt-sys", "jt-matrix", "jt-char", "jt-unk", "voice-f", "voice-m"];

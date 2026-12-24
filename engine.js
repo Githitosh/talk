@@ -2,7 +2,7 @@
 // 音はこの端末の中だけで処理し、どこにも送らない。
 //   文字起こし: Whisper（OpenAI、MIT）  話者の判別: WeSpeaker ResNet34-LM（CC BY 4.0）
 import * as ort from "./ort/ort.wasm.min.mjs";
-import { FFT, getFile, isKept, sizeOf } from "./files.js?v=3";
+import { FFT, getFile, isKept, sizeOf } from "./files.js?v=4";
 
 const SR = 16000;
 
@@ -313,8 +313,14 @@ const hann512 = Float64Array.from({ length: 512 }, (_, i) => 0.5 - 0.5 * Math.co
 
 /** 527種類の音について、聞こえた度合い（0〜1）を返す。短い声は、くり返して5秒にそろえると当たりやすい */
 async function tag(x) {
+  const p = await tagOnce(x, 0.25), v = Math.max(most(p, SOUNDS.dog), most(p, SOUNDS.cat));
+  if (x.length > 2.5 * SR || v < 0.02 || v > 0.3) return p;
+  for (const gap of [0.4, 0.55]) { const q = await tagOnce(x, gap); for (let i = 0; i < p.length; i++) p[i] = Math.max(p[i], q[i]); }      // きわどいときは、間を変えて聞き直す
+  return p;
+}
+async function tagOnce(x, gap) {
   if (x.length < 5 * SR) {
-    const unit = x.length + 0.25 * SR, y = new Float32Array(5 * SR);
+    const unit = x.length + Math.round(gap * SR), y = new Float32Array(5 * SR);
     for (let i = 0; i < y.length; i++) y[i] = x[i % unit] ?? 0;
     x = y;
   }

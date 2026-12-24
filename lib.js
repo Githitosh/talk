@@ -1,5 +1,5 @@
 // おしゃべりの記録 — 言葉の処理（絵文字・題名・X の文章の読み取り・歌詞）と、発言の区切り
-import { EMOJI, THINGS, DULL, FIGHT, GRAVE } from "./data.js?v=3";
+import { EMOJI, THINGS, DULL, FIGHT, GRAVE } from "./data.js?v=4";
 
 const nfkc = (s) => s.normalize("NFKC");
 const uniq = (a) => [...new Set(a)];
@@ -43,6 +43,13 @@ export class Segmenter {
     this.quiet = loud ? 0 : this.quiet + 1;
     if (loud) this.voiced++;
     return this.quiet * BLOCK >= this.silence || this.blocks.length * BLOCK >= this.max ? this.flush() : null;
+  }
+  /** アプリの動物が鳴いている間の音は、静かだったことにして飛ばす */
+  skip(size) {
+    if (!this.speaking) { this.run = 0; this.before = []; return null; }
+    this.blocks.push(new Float32Array(size));
+    this.quiet++;
+    return this.quiet * BLOCK >= this.silence ? this.flush() : null;
   }
   /** たまっている発言を取り出す。短すぎる音（物音など）は捨てる */
   flush() {
@@ -112,6 +119,16 @@ export function commonWords(a, b) {
   a = nfkc(a); b = nfkc(b);
   const words = uniq([...(a.match(/[ァ-ヶー]{2,}|[一-鿿々]{2,}/g) ?? []), ...EMOJI.slice(...THINGS).flatMap(([ws]) => ws.filter((w) => a.includes(w)))]);
   return words.filter((w) => b.includes(w) && !DULL.has(w));
+}
+
+// ───────────── 返事 ─────────────
+const REPLIES = new Set("はい はーい はいはい うん うんうん ふん ううん いいえ いえ いえいえ いや いやいや ええ えー そう そうそう そうか そっか 違う ちがう 違います ちがいます なるほど もちろん 了解 わかった 分かった わかりました 分かりました おーけー おっけー ok okay いい いいね いいよ だめ ほんと ほんとう 本当 本当に へえ へー ふーん まあね まあ たしかに 確かに その通り yes yeah yep yup no nope sure right".split(" "));
+/** 「はい」「ううん」「そうだね」のような返事か（「はい、そうです。」のように、返事で始まる文も含む） */
+export function isReply(text) {
+  const t = nfkc(text).trim().toLowerCase().replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 96));
+  if (/^(はい|いいえ|うん|ううん|いや)(、|。|,|\.|！|!)?(そう|です|わか|分か|大丈夫|ちが|違|いい|お願い|行)/.test(t)) return true;
+  const first = t.split(/[、。,.!！?？\s…]/)[0], short = first.replace(/(なん)?(です|だ)?(よね|よな|よ|ね|な|なあ|か|っす)?$/, "");
+  return REPLIES.has(first) || (short !== first && REPLIES.has(short));
 }
 
 // ───────────── 直したところの表示 ─────────────
